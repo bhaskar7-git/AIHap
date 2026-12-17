@@ -24,6 +24,7 @@ import {
 import { doctorApi, appointmentApi, aiApi, TriageResponse } from '../../services/api.js';
 import { Doctor, Appointment, PriorityLevel } from '../../types/index.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
+import { MOCK_DOCTORS, mergeDoctorsWithMock } from '../../constants/mockHospitalData.js';
 
 interface MessageItem {
   id: string;
@@ -373,11 +374,10 @@ export const BookAppointmentPage: React.FC = () => {
     const fetchDoctors = async () => {
       try {
         const res = await doctorApi.getAll();
-        if (res.data.success) {
-          setDoctors(res.data.data);
-        }
+        setDoctors(mergeDoctorsWithMock(res.data?.success ? res.data.data : []));
       } catch (err) {
         console.error('Error loading doctors:', err);
+        setDoctors(MOCK_DOCTORS);
       } finally {
         setLoading(false);
       }

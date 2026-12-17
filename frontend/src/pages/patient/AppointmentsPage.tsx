@@ -7,6 +7,7 @@ import { Appointment } from '../../types/index.js';
 import { StatusBadge } from '../../components/common/StatusBadge.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
 import { getScannableBaseUrl } from '../../utils/qrHelper.js';
+import { cancelLocalAppointment, getLocalAppointments } from '../../constants/mockHospitalData.js';
 
 export const AppointmentsPage: React.FC = () => {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -14,16 +15,22 @@ export const AppointmentsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const fetchAppointments = async () => {
+    const localAppts = getLocalAppointments();
     try {
       const res = await appointmentApi.getAll();
       if (res.data.success) {
-        setAppointments(res.data.data);
+        const apiAppts = res.data.data || [];
+        const apiIds = new Set(apiAppts.map((a) => a.id));
+        const merged = [...localAppts.filter((a) => !apiIds.has(a.id)), ...apiAppts];
+        setAppointments(merged);
+        return;
       }
     } catch (err) {
       console.error('Error fetching appointments:', err);
     } finally {
       setLoading(false);
     }
+    setAppointments(localAppts);
   };
 
   useEffect(() => {
@@ -32,6 +39,11 @@ export const AppointmentsPage: React.FC = () => {
 
   const handleCancel = async (id: string) => {
     if (window.confirm('Are you sure you want to cancel this appointment?')) {
+      if (id.startsWith('local-appt-')) {
+        cancelLocalAppointment(id);
+        fetchAppointments();
+        return;
+      }
       try {
         await appointmentApi.cancel(id);
         fetchAppointments();

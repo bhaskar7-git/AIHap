@@ -23,14 +23,9 @@ import { useAuth } from '../context/AuthContext.js';
 import { hospitalApi, departmentApi } from '../services/api.js';
 import { Hospital, Department, UserRole } from '../types/index.js';
 
-// Pre-defined popular hospitals & departments for immediate selection
+// Single-hospital management system default
 const DEFAULT_HOSPITALS = [
   { id: 'hosp-01', name: 'City Care Hospital', city: 'Metro City' },
-  { id: 'hosp-02', name: 'Apollo Super Specialty Hospital', city: 'Bangalore' },
-  { id: 'hosp-03', name: 'Government General Hospital', city: 'New Delhi' },
-  { id: 'hosp-04', name: 'Fortis Memorial Research Institute', city: 'Gurugram' },
-  { id: 'hosp-05', name: 'Max Super Speciality Hospital', city: 'Delhi NCR' },
-  { id: 'hosp-06', name: 'AIIMS (All India Institute of Medical Sciences)', city: 'New Delhi' },
 ];
 
 const DEFAULT_DEPARTMENTS = [

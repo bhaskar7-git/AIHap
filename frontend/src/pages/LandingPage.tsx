@@ -247,7 +247,7 @@ export const LandingPage: React.FC = () => {
               {
                 step: '01',
                 title: 'Select Doctor & Time',
-                desc: 'Choose hospital, department, and doctor. Select suitable date and time slot.',
+                desc: 'Choose department and specialist at City Care Hospital. Pick your preferred date and time slot.',
                 icon: Calendar,
               },
               {

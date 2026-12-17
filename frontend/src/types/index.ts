@@ -47,6 +47,15 @@ export interface Doctor {
   user_phone?: string;
   department_name?: string;
   hospital_name?: string;
+  experience_years?: number;
+  room_number?: string;
+  consultation_fee?: number;
+  languages?: string[];
+  bio?: string;
+  available_days?: string[];
+  available_slots?: string[];
+  rating?: number;
+  patients_treated?: string;
 }
 
 export interface Appointment {

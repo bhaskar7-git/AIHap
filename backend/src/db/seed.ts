@@ -7,16 +7,12 @@ export async function seedDatabase() {
 
   const today = new Date().toISOString().split('T')[0];
 
-  // ─── 1. Hospitals ───────────────────────────────────────────────────────────
+  // ─── 1. Single Hospital (One-Hospital Management System) ───────────────────
   const hospitals = [
-    { id: 'hosp-01', name: 'City Care Hospital',              address: '104 Healthcare Boulevard', city: 'Metro City',  phone: '+91 80 4455 6677', created_at: new Date().toISOString() },
-    { id: 'hosp-02', name: 'Apollo Super Specialty Hospital', address: '21 Bannerghatta Main Road', city: 'Bangalore',   phone: '+91 80 2233 4455', created_at: new Date().toISOString() },
-    { id: 'hosp-03', name: 'Government General Hospital',     address: 'Plot 4, Civil Lines',       city: 'New Delhi',   phone: '+91 11 2345 6789', created_at: new Date().toISOString() },
-    { id: 'hosp-04', name: 'Fortis Memorial Hospital',        address: 'Sector 44, Golf Course Rd', city: 'Gurugram',    phone: '+91 124 4567 890', created_at: new Date().toISOString() },
-    { id: 'hosp-05', name: 'AIIMS Medical Institute',         address: 'Ansari Nagar',              city: 'New Delhi',   phone: '+91 11 2658 8500', created_at: new Date().toISOString() },
+    { id: 'hosp-01', name: 'City Care Hospital', address: '104 Healthcare Boulevard', city: 'Metro City', phone: '+91 80 4455 6677', created_at: new Date().toISOString() },
   ];
   await supabase.from('hospitals').upsert(hospitals);
-  console.log('  ✓ Hospitals seeded');
+  console.log('  ✓ Single hospital seeded (City Care Hospital)');
 
   // ─── 2. Departments ─────────────────────────────────────────────────────────
   const departments = [

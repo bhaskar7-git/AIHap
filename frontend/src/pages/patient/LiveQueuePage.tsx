@@ -6,6 +6,7 @@ import { Doctor, QueueState } from '../../types/index.js';
 import { useSocket } from '../../context/SocketContext.js';
 import { StatusBadge } from '../../components/common/StatusBadge.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
+import { MOCK_DOCTORS, mergeDoctorsWithMock } from '../../constants/mockHospitalData.js';
 
 export const LiveQueuePage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -20,14 +21,22 @@ export const LiveQueuePage: React.FC = () => {
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   useEffect(() => {
-    doctorApi.getAll().then((res) => {
-      if (res.data.success && res.data.data.length > 0) {
-        setDoctors(res.data.data);
-        if (!selectedDoctorId) {
-          setSelectedDoctorId(res.data.data[0].id);
+    doctorApi
+      .getAll()
+      .then((res) => {
+        const list = mergeDoctorsWithMock(res.data?.success ? res.data.data : []);
+        setDoctors(list);
+        if (!selectedDoctorId && list.length > 0) {
+          setSelectedDoctorId(list[0].id);
         }
-      }
-    }).finally(() => setLoading(false));
+      })
+      .catch(() => {
+        setDoctors(MOCK_DOCTORS);
+        if (!selectedDoctorId && MOCK_DOCTORS.length > 0) {
+          setSelectedDoctorId(MOCK_DOCTORS[0].id);
+        }
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   const fetchLiveQueue = async (docId: string) => {

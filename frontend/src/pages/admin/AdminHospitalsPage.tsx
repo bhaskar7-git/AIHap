@@ -4,9 +4,10 @@ import { hospitalApi } from '../../services/api.js';
 import { Hospital } from '../../types/index.js';
 import { Modal } from '../../components/common/Modal.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
+import { SINGLE_HOSPITAL } from '../../constants/mockHospitalData.js';
 
 export const AdminHospitalsPage: React.FC = () => {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [hospitals, setHospitals] = useState<Hospital[]>([SINGLE_HOSPITAL]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -20,11 +21,15 @@ export const AdminHospitalsPage: React.FC = () => {
   const fetchHospitals = async () => {
     try {
       const res = await hospitalApi.getAll();
-      if (res.data.success) {
-        setHospitals(res.data.data);
+      if (res.data.success && res.data.data.length > 0) {
+        const primary = res.data.data.find((h) => h.id === SINGLE_HOSPITAL.id) || res.data.data[0];
+        setHospitals([primary]);
+      } else {
+        setHospitals([SINGLE_HOSPITAL]);
       }
     } catch (err) {
       console.error(err);
+      setHospitals([SINGLE_HOSPITAL]);
     } finally {
       setLoading(false);
     }
