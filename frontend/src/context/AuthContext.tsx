@@ -10,8 +10,8 @@ interface AuthContextType {
   loading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<User>;
+  adminLogin: (email: string, password: string, adminKey: string) => Promise<User>;
   register: (name: string, email: string, phone: string, password: string, role?: string, extraData?: any) => Promise<User>;
-  demoLogin: (role: UserRole) => Promise<User>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -33,10 +33,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
+  const saveSession = (authToken: string, authUser: User) => {
+    setToken(authToken);
+    setUser(authUser);
+    localStorage.setItem('sq_token', authToken);
+    localStorage.setItem('sq_user', JSON.stringify(authUser));
+    socketClient.joinUserRoom(authUser.id);
+  };
+
   // ── Restore session on page load ──────────────────────────────────────────
   useEffect(() => {
     const init = async () => {
-      // Check if we have a backend-issued JWT in localStorage
       const savedToken = localStorage.getItem('sq_token');
       const savedUser = localStorage.getItem('sq_user');
       if (savedToken && savedUser) {
@@ -47,30 +54,37 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           socketClient.joinUserRoom(parsed.id);
           setLoading(false);
           return;
-        } catch { /* bad data, clear it */ }
+        } catch {
+          localStorage.removeItem('sq_token');
+          localStorage.removeItem('sq_user');
+        }
       }
 
-      // Fall back: try Supabase session
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session) {
           setToken(session.access_token);
           const hydrated = await hydrateFromBackend(session.access_token);
-          if (hydrated) { setUser(hydrated); socketClient.joinUserRoom(hydrated.id); }
+          if (hydrated) {
+            setUser(hydrated);
+            socketClient.joinUserRoom(hydrated.id);
+          }
         }
       } catch { /* Supabase unavailable */ }
       setLoading(false);
     };
     init();
 
-    // Listen for Supabase auth state changes
     let unsub: (() => void) | undefined;
     try {
       const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
         if (session && !localStorage.getItem('sq_token')) {
           setToken(session.access_token);
           const hydrated = await hydrateFromBackend(session.access_token);
-          if (hydrated) { setUser(hydrated); socketClient.joinUserRoom(hydrated.id); }
+          if (hydrated) {
+            setUser(hydrated);
+            socketClient.joinUserRoom(hydrated.id);
+          }
         }
         setLoading(false);
       });
@@ -84,12 +98,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const res = await api.get<{ success: boolean; user: User }>('/auth/me', {
         headers: { Authorization: `Bearer ${accessToken}` },
-        timeout: 8000,
+        timeout: 15000,
       } as any);
       if (res.data?.success) return res.data.user;
     } catch (err: any) {
       console.warn('[Auth] /auth/me failed:', err?.message);
-      // Try to get from Supabase metadata
       try {
         const { data: { user: authUser } } = await supabase.auth.getUser(accessToken);
         if (authUser) return buildUser(authUser);
@@ -98,49 +111,83 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return null;
   };
 
-  // ── LOGIN ─────────────────────────────────────────────────────────────────
+  // ── PATIENT / DOCTOR LOGIN ────────────────────────────────────────────────
   const login = async (email: string, password: string): Promise<User> => {
     setLoading(true);
     try {
-      // Strategy 1: Backend login (works even when Supabase is paused)
       try {
         const res = await api.post<{ success: boolean; token: string; user: User }>(
-          '/auth/login', { email, password }, { timeout: 10000 } as any
+          '/auth/login',
+          { email: email.trim(), password },
+          { timeout: 35000 } as any
         );
         if (res.data?.success && res.data.token) {
           const loggedUser = buildUser(res.data.user);
-          setToken(res.data.token);
-          setUser(loggedUser);
-          localStorage.setItem('sq_token', res.data.token);
-          localStorage.setItem('sq_user', JSON.stringify(loggedUser));
-          socketClient.joinUserRoom(loggedUser.id);
+          if (loggedUser.role === 'ADMIN') {
+            throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
+          }
+          saveSession(res.data.token, loggedUser);
           return loggedUser;
         }
       } catch (backendErr: any) {
-        // If it's a 401 (wrong password), propagate that error
-        if (backendErr?.response?.status === 401) {
+        const status = backendErr?.response?.status;
+        if (status === 400 || status === 401 || status === 403) {
           throw new Error(backendErr.response.data?.message || 'Invalid email or password.');
         }
-        console.warn('[Auth] Backend login failed, trying Supabase:', backendErr?.message);
+        if (backendErr?.message?.includes('Authorized Admin Portal')) {
+          throw backendErr;
+        }
+        console.warn('[Auth] Backend login unavailable, trying Supabase:', backendErr?.message);
       }
 
-      // Strategy 2: Supabase direct
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      // Fallback: Supabase direct (only when backend network/5xx unreachable)
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
       if (error) throw new Error(error.message);
       if (!data.session) throw new Error('Login failed. No session returned.');
 
       const accessToken = data.session.access_token;
-      setToken(accessToken);
-      const hydrated = await hydrateFromBackend(accessToken) || buildUser(data.user);
-      setUser(hydrated);
-      socketClient.joinUserRoom(hydrated.id);
+      const hydrated = (await hydrateFromBackend(accessToken)) || buildUser(data.user);
+      if (hydrated.role === 'ADMIN') {
+        await supabase.auth.signOut();
+        throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
+      }
+      saveSession(accessToken, hydrated);
       return hydrated;
     } finally {
       setLoading(false);
     }
   };
 
-  // ── REGISTER ──────────────────────────────────────────────────────────────
+  // ── AUTHORIZED ADMIN LOGIN (SEPARATE PORTAL) ──────────────────────────────
+  const adminLogin = async (email: string, password: string, adminKey: string): Promise<User> => {
+    setLoading(true);
+    try {
+      const res = await api.post<{ success: boolean; token: string; user: User }>(
+        '/auth/admin-login',
+        { email: email.trim(), password, adminKey: adminKey.trim() },
+        { timeout: 35000 } as any
+      );
+      if (res.data?.success && res.data.token) {
+        const adminUser = buildUser(res.data.user, 'ADMIN');
+        if (adminUser.role !== 'ADMIN') {
+          throw new Error('Access denied. Restricted to authorized Hospital Administrators only.');
+        }
+        saveSession(res.data.token, adminUser);
+        return adminUser;
+      }
+      throw new Error('Administrator authentication failed.');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Administrator authentication failed.';
+      throw new Error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── REGISTER (PATIENT & DOCTOR ONLY) ──────────────────────────────────────
   const register = async (
     name: string,
     email: string,
@@ -149,71 +196,66 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     role?: string,
     extraData?: any
   ): Promise<User> => {
+    if (role === 'ADMIN') {
+      throw new Error('Administrator accounts cannot be self-registered.');
+    }
+
     setLoading(true);
     try {
-      // Strategy 1: Backend register (Supabase-first with local fallback built-in)
+      const safeRole: UserRole = role === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
       try {
         const res = await api.post<{ success: boolean; token: string; user: User }>(
           '/auth/register',
-          { name, email, phone, password, role: role || 'PATIENT', ...(extraData || {}) },
-          { timeout: 15000 } as any
+          {
+            name: name.trim(),
+            email: email.trim(),
+            phone: phone.trim(),
+            password,
+            role: safeRole,
+            ...(extraData || {}),
+          },
+          { timeout: 35000 } as any
         );
         if (res.data?.success && res.data.token) {
-          const newUser = buildUser(res.data.user, (role || 'PATIENT') as UserRole);
-          setToken(res.data.token);
-          setUser(newUser);
-          localStorage.setItem('sq_token', res.data.token);
-          localStorage.setItem('sq_user', JSON.stringify(newUser));
-          socketClient.joinUserRoom(newUser.id);
+          const newUser = buildUser(res.data.user, safeRole);
+          saveSession(res.data.token, newUser);
           return newUser;
         }
       } catch (backendErr: any) {
-        // Propagate real errors — never fall through to Supabase for these
-        if (backendErr?.response?.status === 409) {
-          throw new Error(backendErr.response.data?.message || 'An account with this email already exists.');
+        const status = backendErr?.response?.status;
+        if (status === 409 || status === 400 || status === 403 || status === 503) {
+          throw new Error(backendErr.response.data?.message || 'Registration failed.');
         }
-        if (backendErr?.response?.status === 400) {
-          throw new Error(backendErr.response.data?.message || 'Invalid registration data.');
-        }
-        if (backendErr?.response?.status === 403) {
-          // Invalid admin passcode — must NOT fall through to Supabase (would bypass security)
-          throw new Error(backendErr.response.data?.message || 'Invalid authorization key.');
-        }
-        if (backendErr?.response?.status === 503) {
-          throw new Error(backendErr.response.data?.message || 'Admin registration is currently unavailable.');
-        }
-        console.warn('[Auth] Backend register failed, trying Supabase directly:', backendErr?.message);
+        console.warn('[Auth] Backend register unavailable, trying Supabase:', backendErr?.message);
       }
 
-      // Strategy 2: Supabase direct (if backend itself is down)
+      // Fallback: Supabase direct
       const { data, error } = await supabase.auth.signUp({
-        email, password,
-        options: { data: { name, phone, role: role || 'PATIENT' } },
+        email: email.trim(),
+        password,
+        options: { data: { name: name.trim(), phone: phone.trim(), role: safeRole } },
       });
       if (error) throw new Error(error.message);
       if (!data.session) {
-        throw new Error('Registration successful! Please check your email to confirm your account, then sign in.');
+        throw new Error('Account created! Please check your email to confirm your account before signing in.');
       }
 
       const accessToken = data.session.access_token;
-      setToken(accessToken);
-      const hydrated = await hydrateFromBackend(accessToken) || buildUser(data.user || { id: data.session.user.id, email, user_metadata: { name, phone, role: role || 'PATIENT' } }, (role || 'PATIENT') as UserRole);
-      setUser(hydrated);
-      socketClient.joinUserRoom(hydrated.id);
+      const hydrated =
+        (await hydrateFromBackend(accessToken)) ||
+        buildUser(
+          data.user || {
+            id: data.session.user.id,
+            email: email.trim(),
+            user_metadata: { name: name.trim(), phone: phone.trim(), role: safeRole },
+          },
+          safeRole
+        );
+      saveSession(accessToken, hydrated);
       return hydrated;
     } finally {
       setLoading(false);
     }
-  };
-
-  // ── DEMO LOGIN ────────────────────────────────────────────────────────────
-  const demoLogin = async (role: UserRole): Promise<User> => {
-    const creds: Record<UserRole, { email: string; pass: string }> = {
-      ADMIN:   { email: 'admin@smartqueue.com',   pass: 'Admin@123' },
-      DOCTOR:  { email: 'doctor@smartqueue.com',  pass: 'Doctor@123' },
-      PATIENT: { email: 'patient@smartqueue.com', pass: 'Patient@123' },
-    };
-    return login(creds[role].email, creds[role].pass);
   };
 
   // ── LOGOUT ────────────────────────────────────────────────────────────────
@@ -230,12 +272,27 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const t = localStorage.getItem('sq_token') || token;
     if (t) {
       const hydrated = await hydrateFromBackend(t);
-      if (hydrated) setUser(hydrated);
+      if (hydrated) {
+        setUser(hydrated);
+        localStorage.setItem('sq_user', JSON.stringify(hydrated));
+      }
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, isAuthenticated: !!user && !!token, login, register, demoLogin, logout, refreshUser }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        loading,
+        isAuthenticated: !!user && !!token,
+        login,
+        adminLogin,
+        register,
+        logout,
+        refreshUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

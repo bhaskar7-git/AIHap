@@ -64,6 +64,9 @@ export const authApi = {
   login: (data: { email: string; password: string }) =>
     api.post<{ success: boolean; token: string; user: User; message: string }>('/auth/login', data),
 
+  adminLogin: (data: { email: string; password: string; adminKey: string }) =>
+    api.post<{ success: boolean; token: string; user: User; message: string }>('/auth/admin-login', data),
+
   getMe: () =>
     api.get<{ success: boolean; user: User }>('/auth/me'),
 };
@@ -227,6 +230,21 @@ export const adminApi = {
 
   getStatistics: () =>
     api.get<{ success: boolean; data: any }>('/admin/statistics'),
+
+  createPatient: (data: { name: string; email: string; phone: string; password: string }) =>
+    api.post<{ success: boolean; data: User }>('/admin/patients', data),
+
+  updatePatient: (id: string, data: { name?: string; phone?: string }) =>
+    api.put<{ success: boolean; data: User }>(`/admin/patients/${id}`, data),
+
+  deletePatient: (id: string) =>
+    api.delete<{ success: boolean; message: string }>(`/admin/patients/${id}`),
+
+  updateDoctor: (id: string, data: Partial<Doctor> & { name?: string; phone?: string }) =>
+    api.put<{ success: boolean; data: Doctor }>(`/admin/doctors/${id}`, data),
+
+  deleteDoctor: (id: string) =>
+    api.delete<{ success: boolean; message: string }>(`/admin/doctors/${id}`),
 };
 
 // --- Notification APIs ---

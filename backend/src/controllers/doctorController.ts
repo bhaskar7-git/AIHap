@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
 import { store } from '../db/store.js';
 import { Doctor, Department, User } from '../types/index.js';
+import { upsertLocalUserRecord } from './authController.js';
 
 export const getDepartments = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -106,17 +107,36 @@ export const createDoctor = async (req: Request, res: Response): Promise<void> =
     const salt = await bcrypt.genSalt(10);
     const password_hash = await bcrypt.hash(password, salt);
 
+    const cleanEmail = email.toLowerCase().trim();
     const user: User = {
       id: uuidv4(),
       name,
-      email: email.toLowerCase().trim(),
+      email: cleanEmail,
       phone,
       password_hash,
       role: 'DOCTOR',
       created_at: new Date().toISOString(),
     };
 
-    await store.createUser(user);
+    upsertLocalUserRecord({
+      id: user.id,
+      name: user.name,
+      email: cleanEmail,
+      phone: user.phone,
+      role: 'DOCTOR',
+      password_hash,
+      created_at: user.created_at,
+      specialization: specialization || 'Specialist',
+      qualification: qualification || 'MBBS, MD',
+      hospital_name: 'City Care Hospital',
+      average_consultation_time: average_consultation_time ? parseInt(average_consultation_time, 10) : 10,
+    });
+
+    try {
+      await store.createUser(user);
+    } catch (e) {
+      console.warn('[Doctor] Supabase profile upsert skipped:', (e as any)?.message);
+    }
 
     const doctor: Doctor = {
       id: uuidv4(),

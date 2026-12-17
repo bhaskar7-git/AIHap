@@ -2,14 +2,13 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
+import fs from 'fs';
+import path from 'path';
 import { config } from '../config/index.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { UserRole } from '../types/index.js';
 
-// ─── In-memory user store (fallback when Supabase is paused) ─────────────────
-// On Render, this persists as long as the server is running.
-// All users are hashed with bcrypt — passwords are never stored in plain text.
-interface LocalUser {
+export interface LocalUser {
   id: string;
   name: string;
   email: string;
@@ -25,38 +24,100 @@ interface LocalUser {
   average_consultation_time?: number;
 }
 
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const AUTH_STORE_FILE = path.join(DATA_DIR, 'auth-users.json');
+
 const localUsers: Map<string, LocalUser> = new Map();
 
-// ─── Seed demo users (always available, even without Supabase) ────────────────
-const DEMO_SEEDS = [
-  { id: 'demo-patient-01', name: 'Demo Patient',  email: 'patient@smartqueue.com', phone: '9000000001', role: 'PATIENT', password: 'Patient@123' },
-  { id: 'demo-doctor-01',  name: 'Demo Doctor',   email: 'doctor@smartqueue.com',  phone: '9000000002', role: 'DOCTOR',  password: 'Doctor@123',  specialization: 'General Physician', qualification: 'MBBS' },
-  { id: 'demo-admin-01',   name: 'Demo Admin',    email: 'admin@smartqueue.com',   phone: '9000000003', role: 'ADMIN',   password: 'Admin@123' },
-];
+function persistLocalUsersSync(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const serialized = JSON.stringify(Array.from(localUsers.values()), null, 2);
+    fs.writeFileSync(AUTH_STORE_FILE, serialized, 'utf-8');
+  } catch (err: any) {
+    console.warn('[Auth] Could not persist local auth store:', err?.message);
+  }
+}
 
-// ─── Permanent real user seeds (survives Supabase pause / backend restart) ────
-// Add real accounts here to ensure they always work regardless of Supabase status.
-const EXTRA_SEEDS = [
-  { id: 'real-user-bhaskar', name: 'Bhaskar',  email: 'bhaskar7@gmail.com', phone: '', role: 'DOCTOR', password: '@doctor#07', specialization: 'General Physician', qualification: 'MBBS' },
+function loadLocalUsersSync(): void {
+  try {
+    if (fs.existsSync(AUTH_STORE_FILE)) {
+      const raw = fs.readFileSync(AUTH_STORE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as LocalUser[];
+      if (Array.isArray(parsed)) {
+        for (const u of parsed) {
+          if (u?.id && u?.email) {
+            localUsers.set(u.id, u);
+          }
+        }
+      }
+    }
+  } catch (err: any) {
+    console.warn('[Auth] Could not load persisted auth store:', err?.message);
+  }
+}
+
+// Authorized Hospital Administrator & permanent real account seeds
+const AUTHORIZED_SEEDS = [
+  {
+    id: 'auth-admin-01',
+    name: 'Hospital Chief Administrator',
+    email: config.ADMIN_EMAIL.toLowerCase().trim(),
+    phone: '9000000003',
+    role: 'ADMIN',
+    password: config.ADMIN_PASSWORD,
+  },
+  {
+    id: 'real-user-bhaskar',
+    name: 'Bhaskar',
+    email: 'bhaskar7@gmail.com',
+    phone: '',
+    role: 'DOCTOR',
+    password: '@doctor#07',
+    specialization: 'General Physician',
+    qualification: 'MBBS',
+  },
 ];
 
 (async () => {
-  for (const seed of [...DEMO_SEEDS, ...EXTRA_SEEDS]) {
-    const password_hash = await bcrypt.hash(seed.password, 10);
-    localUsers.set(seed.id, {
-      id: seed.id, name: seed.name, email: seed.email, phone: seed.phone,
-      role: seed.role, password_hash, created_at: new Date().toISOString(),
-      specialization: (seed as any).specialization,
-      qualification: (seed as any).qualification,
-    });
+  loadLocalUsersSync();
+  for (const seed of AUTHORIZED_SEEDS) {
+    const exists = Array.from(localUsers.values()).some(
+      (u) => u.email.toLowerCase() === seed.email.toLowerCase()
+    );
+    if (!exists) {
+      const password_hash = await bcrypt.hash(seed.password, 10);
+      localUsers.set(seed.id, {
+        id: seed.id,
+        name: seed.name,
+        email: seed.email,
+        phone: seed.phone,
+        role: seed.role,
+        password_hash,
+        created_at: new Date().toISOString(),
+        specialization: (seed as any).specialization,
+        qualification: (seed as any).qualification,
+      });
+    }
   }
-  console.log('✅ Demo users seeded into local auth store (patient/doctor/admin).');
-  console.log('✅ Extra real users seeded (bhaskar7@gmail.com).');
+  persistLocalUsersSync();
+  console.log(`✅ Auth store ready (${localUsers.size} users loaded; demo accounts removed).`);
 })();
 
-
-const signToken = (userId: string, role: string): string =>
-  jwt.sign({ sub: userId, role }, config.JWT_SECRET, { expiresIn: '7d' });
+const signToken = (user: Pick<LocalUser, 'id' | 'role' | 'name' | 'email' | 'phone'>): string =>
+  jwt.sign(
+    {
+      sub: user.id,
+      role: user.role,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+    },
+    config.JWT_SECRET,
+    { expiresIn: '7d' }
+  );
 
 const safeUser = (u: LocalUser) => ({
   id: u.id,
@@ -67,31 +128,51 @@ const safeUser = (u: LocalUser) => ({
   created_at: u.created_at,
 });
 
-// ─── Try Supabase first, fall back to local store ─────────────────────────────
+export function getRegisteredLocalUsers(): LocalUser[] {
+  return Array.from(localUsers.values());
+}
 
-async function trySupabaseRegister(body: any): Promise<{ token: string; user: LocalUser } | null> {
+export function upsertLocalUserRecord(user: LocalUser): void {
+  localUsers.set(user.id, user);
+  persistLocalUsersSync();
+}
+
+export function updateLocalUserRecord(id: string, updates: Partial<LocalUser>): LocalUser | null {
+  const existing = localUsers.get(id);
+  if (!existing) return null;
+  const updated = { ...existing, ...updates };
+  localUsers.set(id, updated);
+  persistLocalUsersSync();
+  return updated;
+}
+
+export function deleteLocalUserRecord(id: string): boolean {
+  const deleted = localUsers.delete(id);
+  if (deleted) persistLocalUsersSync();
+  return deleted;
+}
+
+// ─── Try Supabase first, fall back to persistent local store ─────────────────
+
+async function trySupabaseRegister(body: any, passwordHash: string): Promise<{ token: string; user: LocalUser } | null> {
   try {
-    // Dynamically import supabase so if the module itself throws, we catch it
     const { supabase } = await import('../lib/supabase.js');
 
-    // Check if email already exists in Supabase before creating
     const { data: existing } = await supabase.auth.admin.listUsers();
     const alreadyExists = existing?.users?.some(
-      (u: any) => u.email?.toLowerCase() === body.email?.toLowerCase()
+      (u: any) => u.email?.toLowerCase() === body.email?.toLowerCase().trim()
     );
     if (alreadyExists) {
-      // Throw so the register handler catches and returns 409
       throw Object.assign(new Error('An account with this email already exists.'), { isDuplicate: true });
     }
 
     const { data, error } = await supabase.auth.admin.createUser({
-      email: body.email,
+      email: body.email.toLowerCase().trim(),
       password: body.password,
       email_confirm: true,
       user_metadata: { name: body.name, phone: body.phone, role: body.role || 'PATIENT' },
     });
 
-    // Duplicate or other Supabase error
     if (error) {
       const msg = error.message || '';
       if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered') || (error as any).status === 422) {
@@ -102,33 +183,36 @@ async function trySupabaseRegister(body: any): Promise<{ token: string; user: Lo
     }
     if (!data?.user) return null;
 
-    // Upsert profile
+    const cleanPhone = body.phone ? String(body.phone).replace(/\D/g, '').slice(-10) : '';
     await supabase.from('profiles').upsert({
       id: data.user.id,
       name: body.name?.trim(),
-      phone: body.phone?.replace(/\D/g, '').slice(-10) || '',
+      phone: cleanPhone,
       role: body.role || 'PATIENT',
       created_at: new Date().toISOString(),
     });
 
-    // If DOCTOR, create doctor record
     if (body.role === 'DOCTOR') {
       await upsertDoctorSupabase(supabase, data.user.id, body);
     }
 
-    const token = signToken(data.user.id, body.role || 'PATIENT');
     const user: LocalUser = {
       id: data.user.id,
-      name: body.name,
-      email: body.email,
-      phone: body.phone,
+      name: body.name.trim(),
+      email: body.email.toLowerCase().trim(),
+      phone: cleanPhone,
       role: body.role || 'PATIENT',
-      password_hash: '',
+      password_hash: passwordHash,
       created_at: data.user.created_at || new Date().toISOString(),
+      specialization: body.specialization,
+      qualification: body.qualification,
+      hospital_name: body.hospital_name,
+      department_name: body.department_name,
+      average_consultation_time: body.average_consultation_time,
     };
+    const token = signToken(user);
     return { token, user };
   } catch (err: any) {
-    // Re-throw duplicate errors so the register handler sends 409
     if (err?.isDuplicate) throw err;
     console.warn('[Auth] Supabase register failed, using local store:', err?.message);
     return null;
@@ -137,28 +221,38 @@ async function trySupabaseRegister(body: any): Promise<{ token: string; user: Lo
 
 async function upsertDoctorSupabase(supabase: any, userId: string, body: any) {
   try {
-    let hospId: string;
-    if (body.hospital_name) {
-      const { data: existHosp } = await supabase.from('hospitals').select('id').ilike('name', body.hospital_name).maybeSingle();
-      if (existHosp) {
-        hospId = existHosp.id;
-      } else {
-        hospId = `hosp-${uuidv4().substring(0, 8)}`;
-        await supabase.from('hospitals').insert({ id: hospId, name: body.hospital_name, address: 'Healthcare Campus', city: 'Metro City', phone: body.phone || '', created_at: new Date().toISOString() });
-      }
-    } else {
-      const { data: h } = await supabase.from('hospitals').select('id').limit(1).maybeSingle();
-      hospId = h?.id || 'hosp-01';
+    let hospId = 'hosp-01';
+    const { data: existHosp } = await supabase.from('hospitals').select('id').eq('id', 'hosp-01').maybeSingle();
+    if (!existHosp) {
+      await supabase.from('hospitals').upsert({
+        id: 'hosp-01',
+        name: body.hospital_name || 'City Care Hospital',
+        address: '104 Healthcare Boulevard',
+        city: 'Metro City',
+        phone: '+91 80 4455 6677',
+        created_at: new Date().toISOString(),
+      });
     }
 
     let deptId: string;
     if (body.department_name) {
-      const { data: existDept } = await supabase.from('departments').select('id').eq('hospital_id', hospId).ilike('name', body.department_name).maybeSingle();
+      const { data: existDept } = await supabase
+        .from('departments')
+        .select('id')
+        .eq('hospital_id', hospId)
+        .ilike('name', body.department_name)
+        .maybeSingle();
       if (existDept) {
         deptId = existDept.id;
       } else {
         deptId = `dept-${uuidv4().substring(0, 8)}`;
-        await supabase.from('departments').insert({ id: deptId, hospital_id: hospId, name: body.department_name, description: `${body.department_name} Department`, created_at: new Date().toISOString() });
+        await supabase.from('departments').insert({
+          id: deptId,
+          hospital_id: hospId,
+          name: body.department_name,
+          description: `${body.department_name} Department`,
+          created_at: new Date().toISOString(),
+        });
       }
     } else {
       const { data: d } = await supabase.from('departments').select('id').eq('hospital_id', hospId).limit(1).maybeSingle();
@@ -181,26 +275,26 @@ async function upsertDoctorSupabase(supabase: any, userId: string, body: any) {
   }
 }
 
-async function trySupabaseLogin(email: string, password: string): Promise<{ token: string; user: LocalUser; passwordHash: string } | null> {
+async function trySupabaseLogin(email: string, password: string): Promise<{ token: string; user: LocalUser } | null> {
   try {
     const { supabase } = await import('../lib/supabase.js');
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({ email: email.toLowerCase().trim(), password });
     if (error || !data?.user) return null;
 
     const { data: profile } = await supabase.from('profiles').select('*').eq('id', data.user.id).maybeSingle();
-    const token = signToken(data.user.id, profile?.role || 'PATIENT');
-    // Hash the password now so we can cache it for offline logins later
+    const role = profile?.role || data.user.user_metadata?.role || 'PATIENT';
     const passwordHash = await bcrypt.hash(password, 10);
     const user: LocalUser = {
       id: data.user.id,
       name: profile?.name || data.user.user_metadata?.name || email.split('@')[0],
-      email: data.user.email || email,
-      phone: profile?.phone || '',
-      role: profile?.role || 'PATIENT',
+      email: (data.user.email || email).toLowerCase().trim(),
+      phone: profile?.phone || data.user.user_metadata?.phone || '',
+      role,
       password_hash: passwordHash,
       created_at: profile?.created_at || new Date().toISOString(),
     };
-    return { token, user, passwordHash };
+    const token = signToken(user);
+    return { token, user };
   } catch (err) {
     console.warn('[Auth] Supabase login failed, using local store:', (err as any)?.message);
     return null;
@@ -211,53 +305,57 @@ async function trySupabaseLogin(email: string, password: string): Promise<{ toke
 
 /**
  * POST /api/auth/register
- * Tries Supabase first; falls back to local in-memory store if Supabase is unavailable.
+ * Public registration for PATIENT and DOCTOR accounts only.
+ * ADMIN self-registration is blocked.
  */
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, email, phone, password, role = 'PATIENT', adminPasscode, ...extra } = req.body;
+    const { name, email, phone, password, role = 'PATIENT', ...extra } = req.body;
 
     if (!name || !email || !password) {
       res.status(400).json({ success: false, message: 'Name, email and password are required.' });
       return;
     }
 
-    // ── ADMIN SECURITY GATE ──────────────────────────────────────────────────
-    // Only the backend knows the ADMIN_REGISTRATION_KEY (from env). It is NEVER
-    // exposed to the frontend or hardcoded in source. Any attempt to register as
-    // ADMIN with a missing or wrong key is rejected with 403.
+    if (String(password).length < 6) {
+      res.status(400).json({ success: false, message: 'Password must be at least 6 characters.' });
+      return;
+    }
+
     if (role === 'ADMIN') {
-      const secretKey = config.ADMIN_REGISTRATION_KEY;
-      if (!secretKey) {
-        console.error('[Auth] ADMIN_REGISTRATION_KEY is not configured on the server.');
-        res.status(503).json({ success: false, message: 'Admin registration is currently unavailable. Contact system administrator.' });
-        return;
-      }
-      if (!adminPasscode || adminPasscode.trim() !== secretKey.trim()) {
-        console.warn(`[Auth] Failed admin registration attempt for email: ${email}`);
-        res.status(403).json({ success: false, message: 'Invalid admin authorization key. Contact your system administrator.' });
-        return;
-      }
+      res.status(403).json({
+        success: false,
+        message: 'Administrator accounts cannot be publicly registered. Only authorized hospital administrators are permitted.',
+      });
+      return;
     }
 
-    // ── Block doctor/patient from claiming admin role via API ────────────────
-    const safeRole: UserRole = (['PATIENT', 'DOCTOR', 'ADMIN'] as UserRole[]).includes(role as UserRole)
-      ? (role as UserRole)
-      : 'PATIENT';
+    const safeRole: UserRole = role === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
+    const normalizedEmail = String(email).toLowerCase().trim();
 
-    // Check duplicate email (local store)
     for (const u of localUsers.values()) {
-      if (u.email.toLowerCase() === email.toLowerCase()) {
-        res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+      if (u.email.toLowerCase() === normalizedEmail) {
+        res.status(409).json({ success: false, message: 'An account with this email already exists. Please sign in.' });
         return;
       }
     }
 
-    // Try Supabase
+    const password_hash = await bcrypt.hash(password, 10);
+
+    // Try Supabase first, and ALWAYS cache in persistent localUsers so future logins work seamlessly
     try {
-      const supaResult = await trySupabaseRegister({ name, email, phone, password, role: safeRole, ...extra });
+      const supaResult = await trySupabaseRegister(
+        { name, email: normalizedEmail, phone, password, role: safeRole, ...extra },
+        password_hash
+      );
       if (supaResult) {
-        res.status(201).json({ success: true, token: supaResult.token, user: safeUser(supaResult.user), message: 'Account created successfully.' });
+        upsertLocalUserRecord(supaResult.user);
+        res.status(201).json({
+          success: true,
+          token: supaResult.token,
+          user: safeUser(supaResult.user),
+          message: 'Account created successfully.',
+        });
         return;
       }
     } catch (supaErr: any) {
@@ -265,25 +363,35 @@ export const register = async (req: Request, res: Response): Promise<void> => {
         res.status(409).json({ success: false, message: supaErr.message });
         return;
       }
-      // Other Supabase errors — fall through to local store
     }
 
-    // Fallback: local in-memory store
+    // Fallback: persistent local store
     const id = uuidv4();
-    const password_hash = await bcrypt.hash(password, 10);
     const cleanPhone = phone ? String(phone).replace(/\D/g, '').slice(-10) : '';
     const newUser: LocalUser = {
-      id, name: name.trim(), email: email.toLowerCase().trim(), phone: cleanPhone,
-      role: safeRole, password_hash, created_at: new Date().toISOString(),
-      specialization: extra.specialization, qualification: extra.qualification,
-      hospital_name: extra.hospital_name, department_name: extra.department_name,
+      id,
+      name: String(name).trim(),
+      email: normalizedEmail,
+      phone: cleanPhone,
+      role: safeRole,
+      password_hash,
+      created_at: new Date().toISOString(),
+      specialization: extra.specialization,
+      qualification: extra.qualification,
+      hospital_name: extra.hospital_name || 'City Care Hospital',
+      department_name: extra.department_name,
       average_consultation_time: extra.average_consultation_time,
     };
-    localUsers.set(id, newUser);
+    upsertLocalUserRecord(newUser);
 
-    const token = signToken(id, safeRole);
-    console.log(`[Auth] Local register: ${email} (${safeRole})`);
-    res.status(201).json({ success: true, token, user: safeUser(newUser), message: 'Account created successfully (offline mode).' });
+    const token = signToken(newUser);
+    console.log(`[Auth] Registered user: ${normalizedEmail} (${safeRole})`);
+    res.status(201).json({
+      success: true,
+      token,
+      user: safeUser(newUser),
+      message: 'Account created successfully.',
+    });
   } catch (err: any) {
     console.error('[Auth] register error:', err.message);
     res.status(500).json({ success: false, message: err.message || 'Registration failed.' });
@@ -292,7 +400,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
 /**
  * POST /api/auth/login
- * Checks local store first (instant), then Supabase for existing users not in local store.
+ * Standard login for Patients and Doctors. Rejects Admin accounts (which must use /admin/login).
  */
 export const login = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -302,46 +410,70 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // ── 1. Check local store first (instant — no network needed) ──────────
+    const normalizedEmail = String(email).toLowerCase().trim();
+
     let found: LocalUser | undefined;
     for (const u of localUsers.values()) {
-      if (u.email.toLowerCase() === email.toLowerCase()) { found = u; break; }
+      if (u.email.toLowerCase() === normalizedEmail) {
+        found = u;
+        break;
+      }
     }
+
     if (found) {
-      // If password_hash is empty (legacy cached Supabase user), re-verify via Supabase
+      if (found.role === 'ADMIN') {
+        res.status(403).json({
+          success: false,
+          message: 'Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).',
+        });
+        return;
+      }
+
       if (!found.password_hash) {
-        console.log(`[Auth] Cached user ${email} has no local hash — re-verifying via Supabase`);
-        const supaResult = await trySupabaseLogin(email, password);
+        const supaResult = await trySupabaseLogin(normalizedEmail, password);
         if (supaResult) {
-          // Update the cached record with the real hash so future offline logins work
-          localUsers.set(supaResult.user.id, supaResult.user);
+          if (supaResult.user.role === 'ADMIN') {
+            res.status(403).json({
+              success: false,
+              message: 'Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).',
+            });
+            return;
+          }
+          upsertLocalUserRecord(supaResult.user);
           res.status(200).json({ success: true, token: supaResult.token, user: safeUser(supaResult.user), message: 'Login successful.' });
           return;
         }
         res.status(401).json({ success: false, message: 'Invalid email or password.' });
         return;
       }
+
       const valid = await bcrypt.compare(password, found.password_hash);
       if (!valid) {
         res.status(401).json({ success: false, message: 'Invalid email or password.' });
         return;
       }
-      const token = signToken(found.id, found.role);
-      console.log(`[Auth] Local login: ${email} (${found.role})`);
+
+      const token = signToken(found);
+      console.log(`[Auth] Login: ${normalizedEmail} (${found.role})`);
       res.status(200).json({ success: true, token, user: safeUser(found), message: 'Login successful.' });
       return;
     }
 
-    // ── 2. Not in local store → try Supabase (for pre-existing users) ──────
-    const supaResult = await trySupabaseLogin(email, password);
+    // Try Supabase for pre-existing Supabase-only accounts
+    const supaResult = await trySupabaseLogin(normalizedEmail, password);
     if (supaResult) {
-      // Cache in local store WITH hashed password so future offline logins work
-      localUsers.set(supaResult.user.id, supaResult.user);
+      if (supaResult.user.role === 'ADMIN') {
+        res.status(403).json({
+          success: false,
+          message: 'Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).',
+        });
+        return;
+      }
+      upsertLocalUserRecord(supaResult.user);
       res.status(200).json({ success: true, token: supaResult.token, user: safeUser(supaResult.user), message: 'Login successful.' });
       return;
     }
 
-    // ── 3. Not found anywhere ───────────────────────────────────────────────
     res.status(401).json({ success: false, message: 'Invalid email or password.' });
   } catch (err: any) {
     console.error('[Auth] login error:', err.message);
@@ -349,10 +481,85 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
+/**
+ * POST /api/auth/admin-login
+ * Dedicated login endpoint strictly for authorized Hospital Administrators.
+ * Requires valid Admin credentials AND server-configured Admin Authorization Key.
+ */
+export const adminLogin = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { email, password, adminKey } = req.body;
+    if (!email || !password || !adminKey) {
+      res.status(400).json({
+        success: false,
+        message: 'Administrator email, password, and authorization key are required.',
+      });
+      return;
+    }
+
+    const expectedKey = config.ADMIN_ACCESS_KEY;
+    if (!expectedKey || String(adminKey).trim() !== expectedKey.trim()) {
+      res.status(403).json({
+        success: false,
+        message: 'Invalid administrator authorization key. Access denied.',
+      });
+      return;
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    let found: LocalUser | undefined;
+    for (const u of localUsers.values()) {
+      if (u.email.toLowerCase() === normalizedEmail) {
+        found = u;
+        break;
+      }
+    }
+
+    if (found) {
+      if (found.role !== 'ADMIN') {
+        res.status(403).json({
+          success: false,
+          message: 'Access denied. This portal is restricted to authorized Hospital Administrators only.',
+        });
+        return;
+      }
+
+      if (found.password_hash) {
+        const valid = await bcrypt.compare(password, found.password_hash);
+        if (!valid) {
+          res.status(401).json({ success: false, message: 'Invalid administrator credentials.' });
+          return;
+        }
+        const token = signToken(found);
+        console.log(`[Auth] Authorized Admin login: ${normalizedEmail}`);
+        res.status(200).json({ success: true, token, user: safeUser(found), message: 'Admin authentication successful.' });
+        return;
+      }
+    }
+
+    const supaResult = await trySupabaseLogin(normalizedEmail, password);
+    if (supaResult) {
+      if (supaResult.user.role !== 'ADMIN') {
+        res.status(403).json({
+          success: false,
+          message: 'Access denied. This portal is restricted to authorized Hospital Administrators only.',
+        });
+        return;
+      }
+      upsertLocalUserRecord(supaResult.user);
+      res.status(200).json({ success: true, token: supaResult.token, user: safeUser(supaResult.user), message: 'Admin authentication successful.' });
+      return;
+    }
+
+    res.status(401).json({ success: false, message: 'Invalid administrator credentials.' });
+  } catch (err: any) {
+    console.error('[Auth] adminLogin error:', err.message);
+    res.status(500).json({ success: false, message: err.message || 'Admin login failed.' });
+  }
+};
 
 /**
  * GET /api/auth/me
- * Returns user profile from JWT (works with both Supabase and local tokens).
  */
 export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -368,8 +575,6 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
 /**
  * POST /api/auth/sync-profile
- * Called after Supabase signUp to store extra profile data.
- * This is a legacy endpoint kept for compatibility; register now handles everything.
  */
 export const syncProfile = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -380,15 +585,15 @@ export const syncProfile = async (req: AuthRequest, res: Response): Promise<void
       return;
     }
 
-    // Try to handle via Supabase (original flow)
     try {
       const { supabase } = await import('../lib/supabase.js');
       const { data: { user: authUser }, error: authErr } = await supabase.auth.getUser(token);
       if (!authErr && authUser) {
         const { name, phone, role = 'PATIENT', ...extra } = req.body;
+        const safeRole = role === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
         const cleanPhone = phone ? String(phone).replace(/\D/g, '').slice(-10) : '';
-        await supabase.from('profiles').upsert({ id: authUser.id, name: name?.trim(), phone: cleanPhone, role, created_at: new Date().toISOString() });
-        if (role === 'DOCTOR') await upsertDoctorSupabase(supabase, authUser.id, { phone: cleanPhone, ...extra });
+        await supabase.from('profiles').upsert({ id: authUser.id, name: name?.trim(), phone: cleanPhone, role: safeRole, created_at: new Date().toISOString() });
+        if (safeRole === 'DOCTOR') await upsertDoctorSupabase(supabase, authUser.id, { phone: cleanPhone, ...extra });
         res.status(200).json({ success: true, message: 'Profile synced.' });
         return;
       }
@@ -396,21 +601,17 @@ export const syncProfile = async (req: AuthRequest, res: Response): Promise<void
       console.warn('[Auth] sync-profile Supabase failed:', (supaErr as any)?.message);
     }
 
-    // Fallback: decode local JWT and update local store
     try {
       const decoded = jwt.verify(token, config.JWT_SECRET) as any;
       const userId = decoded.sub;
-      const existing = localUsers.get(userId);
-      if (existing) {
-        const { name, phone, role } = req.body;
-        if (name) existing.name = name.trim();
-        if (phone) existing.phone = String(phone).replace(/\D/g, '').slice(-10);
-        if (role) existing.role = role;
-        localUsers.set(userId, existing);
-      }
+      const { name, phone } = req.body;
+      updateLocalUserRecord(userId, {
+        ...(name ? { name: String(name).trim() } : {}),
+        ...(phone ? { phone: String(phone).replace(/\D/g, '').slice(-10) } : {}),
+      });
       res.status(200).json({ success: true, message: 'Profile synced (local).' });
     } catch {
-      res.status(200).json({ success: true, message: 'Profile sync skipped (token unrecognized).' });
+      res.status(200).json({ success: true, message: 'Profile sync skipped.' });
     }
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });

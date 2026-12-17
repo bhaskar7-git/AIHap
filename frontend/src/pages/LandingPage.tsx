@@ -150,10 +150,10 @@ export const LandingPage: React.FC = () => {
 
                   <div className="text-center pt-1">
                     <Link
-                      to="/login"
+                      to="/register"
                       className="text-xs font-bold text-brand-600 hover:text-brand-700 underline"
                     >
-                      Try Live Interactive Demo &rarr;
+                      Create Your Patient Account &rarr;
                     </Link>
                   </div>
                 </div>

@@ -38,11 +38,11 @@ export const RoleProtectedRoute: React.FC<RoleProtectedRouteProps> = ({ allowedR
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    const isAdminOnly = allowedRoles.length === 1 && allowedRoles[0] === 'ADMIN';
+    return <Navigate to={isAdminOnly ? '/admin/login' : '/login'} replace />;
   }
 
   if (user && !allowedRoles.includes(user.role)) {
-    // Redirect user to their own dashboard
     if (user.role === 'DOCTOR') return <Navigate to="/doctor/dashboard" replace />;
     if (user.role === 'ADMIN') return <Navigate to="/admin/dashboard" replace />;
     return <Navigate to="/patient/dashboard" replace />;

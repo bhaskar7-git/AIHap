@@ -27,7 +27,41 @@ class SupabaseStore {
       .select('*')
       .order('created_at', { ascending: false });
     if (error) throw error;
-    return (data || []) as User[];
+
+    // Enrich with email from Supabase Auth when available
+    let emailMap = new Map<string, string>();
+    try {
+      const { data: authList } = await supabase.auth.admin.listUsers();
+      for (const au of authList?.users || []) {
+        if (au.id && au.email) emailMap.set(au.id, au.email);
+      }
+    } catch { /* ignore if unavailable */ }
+
+    return ((data || []) as any[]).map((u) => ({
+      ...u,
+      email: u.email || emailMap.get(u.id) || '',
+    })) as User[];
+  }
+
+  public async updateUserProfile(id: string, updates: { name?: string; phone?: string }): Promise<void> {
+    const { error } = await supabase
+      .from('profiles')
+      .update(updates)
+      .eq('id', id);
+    if (error) throw error;
+  }
+
+  public async deleteUserProfile(id: string): Promise<void> {
+    const { error } = await supabase.from('profiles').delete().eq('id', id);
+    if (error) throw error;
+    try {
+      await supabase.auth.admin.deleteUser(id);
+    } catch { /* best effort */ }
+  }
+
+  public async deleteDoctorRecord(id: string): Promise<void> {
+    const { error } = await supabase.from('doctors').delete().eq('id', id);
+    if (error) throw error;
   }
 
   // --- USERS / PROFILES ---

@@ -33,7 +33,7 @@ export const Footer: React.FC = () => {
             <h4 className="text-white font-semibold mb-3">For Hospitals</h4>
             <ul className="space-y-2">
               <li><Link to="/login" className="hover:text-white transition-colors">Doctor Console</Link></li>
-              <li><Link to="/login" className="hover:text-white transition-colors">Admin Command Center</Link></li>
+              <li><Link to="/admin/login" className="hover:text-white transition-colors">Authorized Admin Portal</Link></li>
               <li><Link to="/qr-register" className="hover:text-white transition-colors">Lobby QR Kiosk</Link></li>
               <li><span className="text-slate-500">ABDM Integration (Future)</span></li>
             </ul>

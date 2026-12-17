@@ -45,8 +45,8 @@ export const RegisterPage: React.FC = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  // Role Selection
-  const [role, setRole] = useState<UserRole>('DOCTOR');
+  // Role Selection (Patient & Doctor self-registration only; Admin portal is restricted)
+  const [role, setRole] = useState<'PATIENT' | 'DOCTOR'>('PATIENT');
 
   // Common Fields
   const [name, setName] = useState('');
@@ -69,16 +69,12 @@ export const RegisterPage: React.FC = () => {
 
   const [avgConsultationTime, setAvgConsultationTime] = useState(10);
 
-  // Admin Specific Field
-  const [adminPasscode, setAdminPasscode] = useState('');
-
   // Available lists from API merged with defaults
   const [hospitalList, setHospitalList] = useState<{ id: string; name: string }[]>(DEFAULT_HOSPITALS);
   const [departmentList, setDepartmentList] = useState<{ id: string; name: string }[]>(DEFAULT_DEPARTMENTS);
 
-  // Password visibility toggles
+  // Password visibility toggle
   const [showPassword, setShowPassword] = useState(false);
-  const [showAdminPasscode, setShowAdminPasscode] = useState(true); // admin passcode visible by default
 
   // State
   const [loading, setLoading] = useState(false);
@@ -116,6 +112,11 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
     if (role === 'DOCTOR') {
       if (!specialization.trim() || !qualification.trim()) {
         setError('Please enter specialization and qualification for doctor registration.');
@@ -149,17 +150,12 @@ export const RegisterPage: React.FC = () => {
         hospital_name: finalHospital,
         department_name: finalDepartment,
         average_consultation_time: avgConsultationTime,
-      } : role === 'ADMIN' ? {
-        // adminPasscode sent to backend for server-side validation — never validated client-side
-        adminPasscode: adminPasscode.trim(),
       } : {};
 
       await register(name.trim(), email.trim(), phone.trim(), password, role, extraData);
 
-      if (role === 'PATIENT') navigate('/patient/dashboard');
-      else if (role === 'DOCTOR') navigate('/doctor/dashboard');
-      else if (role === 'ADMIN') navigate('/admin/dashboard');
-      else navigate('/');
+      if (role === 'DOCTOR') navigate('/doctor/dashboard');
+      else navigate('/patient/dashboard');
     } catch (err: any) {
       setError(err?.message || err?.response?.data?.message || 'Registration failed.');
     } finally {
@@ -175,18 +171,16 @@ export const RegisterPage: React.FC = () => {
             <Activity className="w-6 h-6 animate-pulse" />
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-            Create {role === 'DOCTOR' ? 'Doctor' : role === 'ADMIN' ? 'Hospital Admin' : 'Patient'} Account
+            Create {role === 'DOCTOR' ? 'Doctor' : 'Patient'} Account
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
             {role === 'DOCTOR'
               ? 'Manage consultation queues, live tokens & patient appointments'
-              : role === 'ADMIN'
-              ? 'Configure hospital departments, doctor rosters & monitor real-time queue flow'
               : 'Book instant OPD tokens, track live wait time & skip physical waiting lines'}
           </p>
         </div>
 
-        {/* Role Selector Tabs */}
+        {/* Role Selector Tabs (Patient & Doctor only) */}
         <div className="p-1.5 bg-slate-100 rounded-2xl flex gap-1 border border-slate-200">
           <button
             type="button"
@@ -211,18 +205,6 @@ export const RegisterPage: React.FC = () => {
           >
             <Stethoscope className="w-4 h-4 text-brand-600" />
             Doctor
-          </button>
-          <button
-            type="button"
-            onClick={() => setRole('ADMIN')}
-            className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-              role === 'ADMIN'
-                ? 'bg-white text-brand-700 shadow-sm border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            Admin
           </button>
         </div>
 
@@ -504,45 +486,13 @@ export const RegisterPage: React.FC = () => {
               </div>
             )}
 
-            {/* Admin Specific Section */}
-            {role === 'ADMIN' && (
-              <div className="pt-2 border-t border-slate-100 space-y-3">
-                <div className="text-xs font-bold text-emerald-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  Admin Authorization Passcode
-                </div>
-                <div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                    <input
-                      type={showAdminPasscode ? 'text' : 'password'}
-                      value={adminPasscode}
-                      onChange={(e) => setAdminPasscode(e.target.value)}
-                      placeholder="Enter authorization code"
-                      className="w-full pl-10 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-colors"
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => setShowAdminPasscode((v) => !v)}
-                      className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-600 transition-colors"
-                      aria-label={showAdminPasscode ? 'Hide passcode' : 'Show passcode'}
-                    >
-                      {showAdminPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">Contact your system administrator to obtain the authorization code.</p>
-                </div>
-              </div>
-            )}
-
             <button
               type="submit"
               disabled={loading}
               className="w-full py-3.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-50 mt-2"
             >
               <Sparkles className="w-4 h-4" />
-              {loading ? 'Setting up Account...' : `Register as ${role === 'DOCTOR' ? 'Doctor' : role === 'ADMIN' ? 'Admin' : 'Patient'}`}
+              {loading ? 'Setting up Account...' : `Register as ${role === 'DOCTOR' ? 'Doctor' : 'Patient'}`}
             </button>
           </form>
 

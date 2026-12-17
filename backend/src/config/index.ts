@@ -10,8 +10,11 @@ export const config = {
   GROQ_API_KEY: process.env.GROQ_API_KEY || '',
   NODE_ENV: process.env.NODE_ENV || 'development',
   JWT_SECRET: process.env.JWT_SECRET || 'sq-jwt-$3cr3t-2026-!xP@9mNvLqZ',
-  // Admin registration secret — validated server-side only, never sent to the browser
+  // Authorized Admin credentials & key — validated server-side only, never sent to the browser
+  ADMIN_EMAIL: process.env.ADMIN_EMAIL || 'admin@smartqueue.com',
+  ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || 'Admin@123',
   ADMIN_REGISTRATION_KEY: process.env.ADMIN_REGISTRATION_KEY || 'Admin@123',
+  ADMIN_ACCESS_KEY: process.env.ADMIN_ACCESS_KEY || process.env.ADMIN_REGISTRATION_KEY || 'Admin@123',
 };
 
 

@@ -40,6 +40,7 @@ import { DoctorPatientsPage } from './pages/doctor/DoctorPatientsPage.js';
 import { DoctorProfilePage } from './pages/doctor/DoctorProfilePage.js';
 
 // Admin Pages
+import { AdminLoginPage } from './pages/admin/AdminLoginPage.js';
 import { AdminDashboard } from './pages/admin/AdminDashboard.js';
 import { AdminQueuesPage } from './pages/admin/AdminQueuesPage.js';
 import { AdminHospitalsPage } from './pages/admin/AdminHospitalsPage.js';
@@ -73,6 +74,7 @@ export const App: React.FC = () => {
                 {/* Public Routes */}
                 <Route path="/" element={<LandingPage />} />
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/admin/login" element={<AdminLoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                 <Route path="/reset-password" element={<ResetPasswordPage />} />
