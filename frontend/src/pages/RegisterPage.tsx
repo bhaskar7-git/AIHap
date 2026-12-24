@@ -357,66 +357,20 @@ export const RegisterPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Hospital Selection / Custom Entry */}
+                {/* Hospital (Single-Hospital System) */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      Hospital / Clinic Name
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsCustomHospital(!isCustomHospital)}
-                      className="text-xs text-brand-600 hover:text-brand-700 font-semibold flex items-center gap-1"
-                    >
-                      {isCustomHospital ? (
-                        <>
-                          <ListFilter className="w-3.5 h-3.5" />
-                          Choose from List
-                        </>
-                      ) : (
-                        <>
-                          <Edit3 className="w-3.5 h-3.5" />
-                          Type Custom Hospital
-                        </>
-                      )}
-                    </button>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Hospital
+                  </label>
+                  <div className="relative">
+                    <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      readOnly
+                      value={selectedHospitalName}
+                      className="w-full pl-10 pr-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 cursor-not-allowed"
+                    />
                   </div>
-
-                  {isCustomHospital ? (
-                    <div className="relative">
-                      <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                      <input
-                        type="text"
-                        value={customHospitalName}
-                        onChange={(e) => setCustomHospitalName(e.target.value)}
-                        placeholder="e.g. City Life Hospital & Care Center"
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-brand-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-colors"
-                        required
-                      />
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
-                      <select
-                        value={selectedHospitalName}
-                        onChange={(e) => {
-                          if (e.target.value === '__OTHER__') {
-                            setIsCustomHospital(true);
-                          } else {
-                            setSelectedHospitalName(e.target.value);
-                          }
-                        }}
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-colors"
-                      >
-                        {hospitalList.map((h) => (
-                          <option key={h.id || h.name} value={h.name}>
-                            {h.name}
-                          </option>
-                        ))}
-                        <option value="__OTHER__">➕ Type Custom Hospital / Clinic Name...</option>
-                      </select>
-                    </div>
-                  )}
                 </div>
 
                 {/* Department Selection / Custom Entry */}

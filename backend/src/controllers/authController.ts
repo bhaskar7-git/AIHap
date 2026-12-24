@@ -90,6 +90,24 @@ const AUTHORIZED_SEEDS = [
     specialization: 'General Physician',
     qualification: 'MBBS',
   },
+  {
+    id: 'seed-patient-01',
+    name: 'Ananya Sharma',
+    email: 'patient@smartqueue.com',
+    phone: '9876511111',
+    role: 'PATIENT',
+    password: 'Patient@123',
+  },
+  {
+    id: 'seed-doctor-01',
+    name: 'Dr. Ravi Kumar',
+    email: 'doctor@smartqueue.com',
+    phone: '9876500014',
+    role: 'DOCTOR',
+    password: 'Doctor@123',
+    specialization: 'General Physician & Internist',
+    qualification: 'MBBS, MD (General Medicine)',
+  },
 ];
 
 (async () => {

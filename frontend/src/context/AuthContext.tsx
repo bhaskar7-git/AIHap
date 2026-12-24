@@ -65,6 +65,19 @@ function findStoredAccount(email: string): StoredAccount | undefined {
   return readStoredAccounts().find((a) => a.email.toLowerCase().trim() === normalized);
 }
 
+export function getLocallyRegisteredPatients(): User[] {
+  return readStoredAccounts()
+    .filter((a) => a.role === 'PATIENT')
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      email: a.email,
+      phone: a.phone,
+      role: a.role,
+      created_at: a.created_at,
+    }));
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
@@ -202,7 +215,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const res = await api.post<{ success: boolean; token: string; user: User }>(
           '/auth/login',
           { email: normalizedEmail, password },
-          { timeout: 15000 } as any
+          { timeout: 35000 } as any
         );
         if (res.data?.success && res.data.token) {
           const loggedUser = buildUser(res.data.user);
@@ -267,6 +280,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           );
           if (resync.data?.success && resync.data.token) {
             const syncedUser = buildUser(resync.data.user, cachedAccount.role);
+            saveStoredAccount({
+              ...cachedAccount,
+              id: syncedUser.id,
+              doctor: syncedUser.doctor ?? cachedAccount.doctor,
+            });
             saveSession(resync.data.token, syncedUser);
             return syncedUser;
           }
@@ -327,7 +345,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const res = await api.post<{ success: boolean; token: string; user: User }>(
         '/auth/admin-login',
         { email: email.trim(), password, adminKey: adminKey.trim() },
-        { timeout: 25000 } as any
+        { timeout: 35000 } as any
       );
       if (res.data?.success && res.data.token) {
         const adminUser = buildUser(res.data.user, 'ADMIN');
@@ -378,7 +396,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             role: safeRole,
             ...(extraData || {}),
           },
-          { timeout: 20000 } as any
+          { timeout: 35000 } as any
         );
         if (res.data?.success && res.data.token) {
           const newUser = buildUser(res.data.user, safeRole);

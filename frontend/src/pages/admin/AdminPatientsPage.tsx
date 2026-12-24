@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Plus, Pencil, Trash2, Users } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, Users, Eye, Mail, Phone, Calendar, ShieldCheck, Building2 } from 'lucide-react';
 import { adminApi } from '../../services/api.js';
 import { User } from '../../types/index.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
 import { Modal } from '../../components/common/Modal.js';
+import { getLocallyRegisteredPatients } from '../../context/AuthContext.js';
+import { SINGLE_HOSPITAL } from '../../constants/mockHospitalData.js';
 
 export const AdminPatientsPage: React.FC = () => {
   const [patients, setPatients] = useState<User[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+
+  // View Details Modal
+  const [viewingPatient, setViewingPatient] = useState<User | null>(null);
 
   // Add/Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -21,13 +26,24 @@ export const AdminPatientsPage: React.FC = () => {
   const [error, setError] = useState('');
 
   const fetchPatients = async () => {
+    const localPatients = getLocallyRegisteredPatients();
     try {
       const res = await adminApi.getDashboard();
-      if (res.data.success) {
-        setPatients(res.data.data.patients || []);
+      const apiPatients: User[] = res.data?.success ? res.data.data.patients || [] : [];
+      const mergedMap = new Map<string, User>();
+      for (const p of apiPatients) {
+        mergedMap.set((p.email || p.id).toLowerCase(), p);
       }
+      for (const lp of localPatients) {
+        const key = (lp.email || lp.id).toLowerCase();
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, lp);
+        }
+      }
+      setPatients(Array.from(mergedMap.values()));
     } catch (err) {
       console.error('Failed to load patients:', err);
+      setPatients(localPatients);
     } finally {
       setLoading(false);
     }
@@ -109,7 +125,8 @@ export const AdminPatientsPage: React.FC = () => {
       !q ||
       (p.name || '').toLowerCase().includes(q) ||
       (p.email || '').toLowerCase().includes(q) ||
-      (p.phone || '').includes(q)
+      (p.phone || '').includes(q) ||
+      (p.id || '').toLowerCase().includes(q)
   );
 
   if (loading) {
@@ -126,7 +143,7 @@ export const AdminPatientsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">Hospital Patient Directory</h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Manage all registered patients ({patients.length} total)
+            Manage all registered patients and view full registration details ({patients.length} total)
           </p>
         </div>
 
@@ -135,7 +152,7 @@ export const AdminPatientsPage: React.FC = () => {
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
             <input
               type="text"
-              placeholder="Search by name, email, phone..."
+              placeholder="Search name, email, phone, ID..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 shadow-sm"
@@ -168,7 +185,7 @@ export const AdminPatientsPage: React.FC = () => {
                   <th className="py-3.5 px-4">Patient Name</th>
                   <th className="py-3.5 px-4">Contact Phone</th>
                   <th className="py-3.5 px-4">Email Address</th>
-                  <th className="py-3.5 px-4">Role</th>
+                  <th className="py-3.5 px-4">Patient ID</th>
                   <th className="py-3.5 px-4">Registered</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
@@ -180,20 +197,33 @@ export const AdminPatientsPage: React.FC = () => {
                       <div className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center font-bold text-xs flex-shrink-0">
                         {(p.name || 'P').charAt(0).toUpperCase()}
                       </div>
-                      <span>{p.name || 'Unnamed Patient'}</span>
+                      <button
+                        type="button"
+                        onClick={() => setViewingPatient(p)}
+                        className="hover:text-brand-600 hover:underline text-left"
+                        title="View full registration details"
+                      >
+                        {p.name || 'Unnamed Patient'}
+                      </button>
                     </td>
                     <td className="py-3.5 px-4 text-slate-600">{p.phone || '—'}</td>
                     <td className="py-3.5 px-4 text-slate-500">{p.email || '—'}</td>
-                    <td className="py-3.5 px-4">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
-                        {p.role}
-                      </span>
+                    <td className="py-3.5 px-4 font-mono text-[11px] text-slate-400">
+                      {p.id ? `${p.id.slice(0, 12)}...` : '—'}
                     </td>
                     <td className="py-3.5 px-4 text-slate-400 text-xs">
                       {p.created_at ? new Date(p.created_at).toLocaleDateString() : '—'}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewingPatient(p)}
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-cyan-50 text-slate-600 hover:text-cyan-700 transition-colors"
+                          title="View Registration Details"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(p)}
@@ -219,6 +249,75 @@ export const AdminPatientsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* View Full Registration Details Modal */}
+      <Modal
+        isOpen={!!viewingPatient}
+        onClose={() => setViewingPatient(null)}
+        title="Patient Registration Details"
+      >
+        {viewingPatient && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-12 h-12 rounded-2xl bg-brand-100 text-brand-700 flex items-center justify-center font-black text-lg">
+                {(viewingPatient.name || 'P').charAt(0).toUpperCase()}
+              </div>
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base">{viewingPatient.name}</h3>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Registered {viewingPatient.role}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs bg-slate-50 rounded-2xl p-4 border border-slate-200">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" /> Email</span>
+                <strong className="text-slate-800">{viewingPatient.email || '—'}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" /> Phone</span>
+                <strong className="text-slate-800">{viewingPatient.phone || '—'}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5" /> Registered On</span>
+                <strong className="text-slate-800">
+                  {viewingPatient.created_at ? new Date(viewingPatient.created_at).toLocaleString() : '—'}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 flex items-center gap-1.5"><Building2 className="w-3.5 h-3.5" /> Hospital</span>
+                <strong className="text-slate-800">{SINGLE_HOSPITAL.name}</strong>
+              </div>
+              <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
+                <span className="text-slate-500">Patient ID</span>
+                <code className="text-[11px] font-mono text-slate-700">{viewingPatient.id}</code>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const p = viewingPatient;
+                  setViewingPatient(null);
+                  openEditModal(p);
+                }}
+                className="px-4 py-2 bg-brand-600 text-white font-bold rounded-xl text-xs"
+              >
+                Edit Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingPatient(null)}
+                className="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         isOpen={isModalOpen}
