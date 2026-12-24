@@ -210,12 +210,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const passwordHash = await hashPasswordClient(password);
 
     try {
+      const cachedAccount = findStoredAccount(normalizedEmail);
       let backendRejected401 = false;
+      let backend401Message = '';
       try {
         const res = await api.post<{ success: boolean; token: string; user: User }>(
           '/auth/login',
           { email: normalizedEmail, password },
-          { timeout: 35000 } as any
+          { timeout: cachedAccount ? 8000 : 25000 } as any
         );
         if (res.data?.success && res.data.token) {
           const loggedUser = buildUser(res.data.user);
@@ -249,13 +251,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (status === 401) {
           // Backend might have restarted (ephemeral disk wiped) — check persistent account vault below before failing
           backendRejected401 = true;
+          backend401Message = backendErr.response.data?.message || 'Invalid email or password.';
         } else {
           console.warn('[Auth] Backend login unavailable:', backendErr?.message);
         }
       }
 
       // Check persistent local account registry (survives Render sleep/restart when Supabase is unavailable)
-      const cachedAccount = findStoredAccount(normalizedEmail);
       if (cachedAccount) {
         if (cachedAccount.passwordHash !== passwordHash) {
           throw new Error('Invalid email or password.');
@@ -276,7 +278,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               role: cachedAccount.role,
               ...(cachedAccount.extraData || {}),
             },
-            { timeout: 12000 } as any
+            { timeout: 10000 } as any
           );
           if (resync.data?.success && resync.data.token) {
             const syncedUser = buildUser(resync.data.user, cachedAccount.role);
@@ -296,7 +298,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
 
       if (backendRejected401) {
-        throw new Error('Invalid email or password.');
+        throw new Error(backend401Message || 'Invalid email or password.');
       }
 
       // Last resort: Supabase direct (if Supabase URL is active)

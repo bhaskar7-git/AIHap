@@ -527,7 +527,10 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    res.status(401).json({
+      success: false,
+      message: 'No active account found for this email. Please create an account on the Register page.',
+    });
   } catch (err: any) {
     console.error('[Auth] login error:', err.message);
     res.status(500).json({ success: false, message: err.message || 'Login failed.' });
