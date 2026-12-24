@@ -4,6 +4,67 @@ import { supabase } from '../lib/supabase.js';
 import { api } from '../services/api.js';
 import { socketClient } from '../services/socket.js';
 
+interface StoredAccount {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  passwordHash: string;
+  created_at: string;
+  doctor?: User['doctor'];
+  extraData?: any;
+}
+
+const ACCOUNTS_STORAGE_KEY = 'sq_accounts_v1';
+
+async function hashPasswordClient(password: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const encoded = new TextEncoder().encode(password);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch { /* fallback below */ }
+  // Simple deterministic fallback hash if WebCrypto is unavailable in non-HTTPS contexts
+  let h = 0;
+  for (let i = 0; i < password.length; i++) {
+    h = (h * 31 + password.charCodeAt(i)) >>> 0;
+  }
+  return `fallback-${h.toString(16)}`;
+}
+
+function readStoredAccounts(): StoredAccount[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as StoredAccount[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredAccount(account: StoredAccount): void {
+  try {
+    const accounts = readStoredAccounts();
+    const idx = accounts.findIndex(
+      (a) => a.email.toLowerCase().trim() === account.email.toLowerCase().trim()
+    );
+    if (idx >= 0) {
+      accounts[idx] = { ...accounts[idx], ...account };
+    } else {
+      accounts.push(account);
+    }
+    localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
+  } catch { /* ignore storage errors */ }
+}
+
+function findStoredAccount(email: string): StoredAccount | undefined {
+  const normalized = email.toLowerCase().trim();
+  return readStoredAccounts().find((a) => a.email.toLowerCase().trim() === normalized);
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
@@ -14,6 +75,7 @@ interface AuthContextType {
   register: (name: string, email: string, phone: string, password: string, role?: string, extraData?: any) => Promise<User>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  updateCurrentUser: (updatedUser: User) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -26,6 +88,7 @@ const buildUser = (data: any, role?: UserRole): User => ({
   phone: data.phone || data.user_metadata?.phone || '',
   role: (data.role as UserRole) || (data.user_metadata?.role as UserRole) || role || 'PATIENT',
   created_at: data.created_at || new Date().toISOString(),
+  ...(data.doctor ? { doctor: data.doctor } : {}),
 });
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -39,6 +102,22 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     localStorage.setItem('sq_token', authToken);
     localStorage.setItem('sq_user', JSON.stringify(authUser));
     socketClient.joinUserRoom(authUser.id);
+  };
+
+  const updateCurrentUser = (updatedUser: User) => {
+    setUser(updatedUser);
+    localStorage.setItem('sq_user', JSON.stringify(updatedUser));
+    if (updatedUser.email) {
+      const existing = findStoredAccount(updatedUser.email);
+      if (existing) {
+        saveStoredAccount({
+          ...existing,
+          name: updatedUser.name,
+          phone: updatedUser.phone,
+          doctor: updatedUser.doctor,
+        });
+      }
+    }
   };
 
   // ── Restore session on page load ──────────────────────────────────────────
@@ -114,48 +193,128 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // ── PATIENT / DOCTOR LOGIN ────────────────────────────────────────────────
   const login = async (email: string, password: string): Promise<User> => {
     setLoading(true);
+    const normalizedEmail = email.toLowerCase().trim();
+    const passwordHash = await hashPasswordClient(password);
+
     try {
+      let backendRejected401 = false;
       try {
         const res = await api.post<{ success: boolean; token: string; user: User }>(
           '/auth/login',
-          { email: email.trim(), password },
-          { timeout: 35000 } as any
+          { email: normalizedEmail, password },
+          { timeout: 15000 } as any
         );
         if (res.data?.success && res.data.token) {
           const loggedUser = buildUser(res.data.user);
           if (loggedUser.role === 'ADMIN') {
             throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
           }
+          saveStoredAccount({
+            id: loggedUser.id,
+            name: loggedUser.name,
+            email: loggedUser.email,
+            phone: loggedUser.phone,
+            role: loggedUser.role,
+            passwordHash,
+            created_at: loggedUser.created_at,
+            doctor: loggedUser.doctor,
+          });
           saveSession(res.data.token, loggedUser);
           return loggedUser;
         }
       } catch (backendErr: any) {
         const status = backendErr?.response?.status;
-        if (status === 400 || status === 401 || status === 403) {
-          throw new Error(backendErr.response.data?.message || 'Invalid email or password.');
+        if (status === 403) {
+          throw new Error(backendErr.response.data?.message || 'Access denied.');
         }
         if (backendErr?.message?.includes('Authorized Admin Portal')) {
           throw backendErr;
         }
-        console.warn('[Auth] Backend login unavailable, trying Supabase:', backendErr?.message);
+        if (status === 400) {
+          throw new Error(backendErr.response.data?.message || 'Email and password are required.');
+        }
+        if (status === 401) {
+          // Backend might have restarted (ephemeral disk wiped) — check persistent account vault below before failing
+          backendRejected401 = true;
+        } else {
+          console.warn('[Auth] Backend login unavailable:', backendErr?.message);
+        }
       }
 
-      // Fallback: Supabase direct (only when backend network/5xx unreachable)
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (error) throw new Error(error.message);
-      if (!data.session) throw new Error('Login failed. No session returned.');
+      // Check persistent local account registry (survives Render sleep/restart when Supabase is unavailable)
+      const cachedAccount = findStoredAccount(normalizedEmail);
+      if (cachedAccount) {
+        if (cachedAccount.passwordHash !== passwordHash) {
+          throw new Error('Invalid email or password.');
+        }
+        if (cachedAccount.role === 'ADMIN') {
+          throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
+        }
 
-      const accessToken = data.session.access_token;
-      const hydrated = (await hydrateFromBackend(accessToken)) || buildUser(data.user);
-      if (hydrated.role === 'ADMIN') {
-        await supabase.auth.signOut();
-        throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
+        // Re-sync account with backend so API endpoints work with a valid JWT
+        try {
+          const resync = await api.post<{ success: boolean; token: string; user: User }>(
+            '/auth/register',
+            {
+              name: cachedAccount.name,
+              email: cachedAccount.email,
+              phone: cachedAccount.phone,
+              password,
+              role: cachedAccount.role,
+              ...(cachedAccount.extraData || {}),
+            },
+            { timeout: 12000 } as any
+          );
+          if (resync.data?.success && resync.data.token) {
+            const syncedUser = buildUser(resync.data.user, cachedAccount.role);
+            saveSession(resync.data.token, syncedUser);
+            return syncedUser;
+          }
+        } catch { /* backend offline — continue with local verified session */ }
+
+        const localUser = buildUser(cachedAccount, cachedAccount.role);
+        saveSession(`local-jwt-${cachedAccount.id}`, localUser);
+        return localUser;
       }
-      saveSession(accessToken, hydrated);
-      return hydrated;
+
+      if (backendRejected401) {
+        throw new Error('Invalid email or password.');
+      }
+
+      // Last resort: Supabase direct (if Supabase URL is active)
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+        if (error) throw new Error(error.message);
+        if (!data.session) throw new Error('Login failed. No session returned.');
+
+        const accessToken = data.session.access_token;
+        const hydrated = (await hydrateFromBackend(accessToken)) || buildUser(data.user);
+        if (hydrated.role === 'ADMIN') {
+          await supabase.auth.signOut();
+          throw new Error('Administrator accounts must sign in through the Authorized Admin Portal (/admin/login).');
+        }
+        saveStoredAccount({
+          id: hydrated.id,
+          name: hydrated.name,
+          email: hydrated.email,
+          phone: hydrated.phone,
+          role: hydrated.role,
+          passwordHash,
+          created_at: hydrated.created_at,
+          doctor: hydrated.doctor,
+        });
+        saveSession(accessToken, hydrated);
+        return hydrated;
+      } catch (supaErr: any) {
+        const msg = supaErr?.message || '';
+        if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+          throw new Error('Authentication server is currently unreachable. Please try again in a moment.');
+        }
+        throw new Error(msg || 'Invalid email or password.');
+      }
     } finally {
       setLoading(false);
     }
@@ -168,7 +327,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const res = await api.post<{ success: boolean; token: string; user: User }>(
         '/auth/admin-login',
         { email: email.trim(), password, adminKey: adminKey.trim() },
-        { timeout: 35000 } as any
+        { timeout: 25000 } as any
       );
       if (res.data?.success && res.data.token) {
         const adminUser = buildUser(res.data.user, 'ADMIN');
@@ -201,23 +360,39 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     setLoading(true);
+    const normalizedEmail = email.toLowerCase().trim();
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    const safeRole: UserRole = role === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
+    const passwordHash = await hashPasswordClient(password);
+
     try {
-      const safeRole: UserRole = role === 'DOCTOR' ? 'DOCTOR' : 'PATIENT';
       try {
         const res = await api.post<{ success: boolean; token: string; user: User }>(
           '/auth/register',
           {
-            name: name.trim(),
-            email: email.trim(),
-            phone: phone.trim(),
+            name: cleanName,
+            email: normalizedEmail,
+            phone: cleanPhone,
             password,
             role: safeRole,
             ...(extraData || {}),
           },
-          { timeout: 35000 } as any
+          { timeout: 20000 } as any
         );
         if (res.data?.success && res.data.token) {
           const newUser = buildUser(res.data.user, safeRole);
+          saveStoredAccount({
+            id: newUser.id,
+            name: newUser.name,
+            email: newUser.email,
+            phone: newUser.phone,
+            role: safeRole,
+            passwordHash,
+            created_at: newUser.created_at,
+            doctor: newUser.doctor,
+            extraData,
+          });
           saveSession(res.data.token, newUser);
           return newUser;
         }
@@ -226,33 +401,60 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (status === 409 || status === 400 || status === 403 || status === 503) {
           throw new Error(backendErr.response.data?.message || 'Registration failed.');
         }
-        console.warn('[Auth] Backend register unavailable, trying Supabase:', backendErr?.message);
+        console.warn('[Auth] Backend register unavailable, saving locally:', backendErr?.message);
       }
 
-      // Fallback: Supabase direct
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-        options: { data: { name: name.trim(), phone: phone.trim(), role: safeRole } },
+      // Check duplicate in local account store if backend was unreachable
+      if (findStoredAccount(normalizedEmail)) {
+        throw new Error('An account with this email already exists. Please sign in.');
+      }
+
+      const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const now = new Date().toISOString();
+      const doctorProfile =
+        safeRole === 'DOCTOR'
+          ? {
+              id: localId,
+              user_id: localId,
+              hospital_id: 'hosp-01',
+              department_id: 'dept-01',
+              specialization: extraData?.specialization || 'General Physician',
+              qualification: extraData?.qualification || 'MBBS',
+              average_consultation_time: Number(extraData?.average_consultation_time) || 10,
+              available: true,
+              created_at: now,
+              user_name: cleanName,
+              user_email: normalizedEmail,
+              user_phone: cleanPhone,
+              department_name: extraData?.department_name || 'General Medicine',
+              hospital_name: extraData?.hospital_name || 'City Care Hospital',
+            }
+          : undefined;
+
+      const localUser: User = {
+        id: localId,
+        name: cleanName,
+        email: normalizedEmail,
+        phone: cleanPhone,
+        role: safeRole,
+        created_at: now,
+        ...(doctorProfile ? { doctor: doctorProfile } : {}),
+      };
+
+      saveStoredAccount({
+        id: localId,
+        name: cleanName,
+        email: normalizedEmail,
+        phone: cleanPhone,
+        role: safeRole,
+        passwordHash,
+        created_at: now,
+        doctor: doctorProfile,
+        extraData,
       });
-      if (error) throw new Error(error.message);
-      if (!data.session) {
-        throw new Error('Account created! Please check your email to confirm your account before signing in.');
-      }
 
-      const accessToken = data.session.access_token;
-      const hydrated =
-        (await hydrateFromBackend(accessToken)) ||
-        buildUser(
-          data.user || {
-            id: data.session.user.id,
-            email: email.trim(),
-            user_metadata: { name: name.trim(), phone: phone.trim(), role: safeRole },
-          },
-          safeRole
-        );
-      saveSession(accessToken, hydrated);
-      return hydrated;
+      saveSession(`local-jwt-${localId}`, localUser);
+      return localUser;
     } finally {
       setLoading(false);
     }
@@ -270,11 +472,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // ── REFRESH ───────────────────────────────────────────────────────────────
   const refreshUser = async () => {
     const t = localStorage.getItem('sq_token') || token;
-    if (t) {
+    if (t && !t.startsWith('local-jwt-')) {
       const hydrated = await hydrateFromBackend(t);
       if (hydrated) {
-        setUser(hydrated);
-        localStorage.setItem('sq_user', JSON.stringify(hydrated));
+        updateCurrentUser(hydrated);
       }
     }
   };
@@ -291,6 +492,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         register,
         logout,
         refreshUser,
+        updateCurrentUser,
       }}
     >
       {children}

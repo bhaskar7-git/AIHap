@@ -111,10 +111,11 @@ export const Navbar: React.FC = () => {
                     Live Room Queue
                   </Link>
                   <Link
-                    to="/doctor/patients"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
+                    to="/doctor/profile"
+                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5"
                   >
-                    Patient Log
+                    <UserIcon className="w-4 h-4 text-cyan-600" />
+                    Doctor Profile
                   </Link>
                 </>
               )}
@@ -181,7 +182,17 @@ export const Navbar: React.FC = () => {
               <>
                 <NotificationBell />
 
-                <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-slate-200">
+                <Link
+                  to={
+                    user?.role === 'DOCTOR'
+                      ? '/doctor/profile'
+                      : user?.role === 'ADMIN'
+                      ? '/admin/dashboard'
+                      : '/patient/profile'
+                  }
+                  className="hidden sm:flex items-center gap-2 pl-3 pr-2 py-1 border-l border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                  title="Open Profile"
+                >
                   <div className="w-9 h-9 rounded-full bg-brand-100 border border-brand-300 text-brand-800 flex items-center justify-center font-bold text-sm">
                     {user?.name.charAt(0).toUpperCase()}
                   </div>
@@ -191,7 +202,7 @@ export const Navbar: React.FC = () => {
                       {user?.role}
                     </span>
                   </div>
-                </div>
+                </Link>
 
                 <button
                   onClick={handleLogout}
@@ -317,18 +328,11 @@ export const Navbar: React.FC = () => {
                     Live Room Queue
                   </Link>
                   <Link
-                    to="/doctor/patients"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
-                  >
-                    Patient Records
-                  </Link>
-                  <Link
                     to="/doctor/profile"
                     onClick={() => setMobileMenuOpen(false)}
                     className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
                   >
-                    Doctor Profile & Availability
+                    Doctor Profile
                   </Link>
                 </>
               )}

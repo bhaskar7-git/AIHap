@@ -22,8 +22,7 @@ export const Sidebar: React.FC = () => {
   const doctorLinks = [
     { to: '/doctor/dashboard', label: 'Overview', icon: LayoutDashboard },
     { to: '/doctor/queue', label: 'Consultation Queue', icon: Layers },
-    { to: '/doctor/patients', label: 'Patient Records', icon: Users },
-    { to: '/doctor/profile', label: 'Doctor Schedule', icon: Settings },
+    { to: '/doctor/profile', label: 'Doctor Profile', icon: Settings },
   ];
 
   const adminLinks = [

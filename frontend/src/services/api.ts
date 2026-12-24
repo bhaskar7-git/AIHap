@@ -100,7 +100,10 @@ export const doctorApi = {
   getById: (id: string) =>
     api.get<{ success: boolean; data: Doctor }>(`/doctors/${id}`),
 
-  update: (id: string, data: Partial<Doctor>) =>
+  update: (
+    id: string,
+    data: Partial<Doctor> & { name?: string; phone?: string; department_name?: string }
+  ) =>
     api.put<{ success: boolean; data: Doctor }>(`/doctors/${id}`, data),
 
   create: (data: any) =>

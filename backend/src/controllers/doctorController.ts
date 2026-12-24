@@ -3,7 +3,12 @@ import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
 import { store } from '../db/store.js';
 import { Doctor, Department, User } from '../types/index.js';
-import { upsertLocalUserRecord } from './authController.js';
+import {
+  buildDoctorFromLocalUser,
+  findLocalUserById,
+  updateLocalUserRecord,
+  upsertLocalUserRecord,
+} from './authController.js';
 
 export const getDepartments = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -61,7 +66,19 @@ export const getDoctors = async (req: Request, res: Response): Promise<void> => 
 
 export const getDoctorById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const doctor = await store.getDoctorById(req.params.id as string);
+    const id = req.params.id as string;
+    let doctor: Doctor | null = null;
+    try {
+      doctor = await store.getDoctorById(id);
+    } catch { /* fallback to local */ }
+
+    if (!doctor) {
+      const localDoc = findLocalUserById(id);
+      if (localDoc && localDoc.role === 'DOCTOR') {
+        doctor = buildDoctorFromLocalUser(localDoc);
+      }
+    }
+
     if (!doctor) {
       res.status(404).json({ success: false, message: 'Doctor not found.' });
       return;
@@ -74,22 +91,53 @@ export const getDoctorById = async (req: Request, res: Response): Promise<void> 
 
 export const updateDoctor = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const { available, average_consultation_time, specialization, qualification } = req.body;
-    
-    const updated = await store.updateDoctor(id as string, {
-      ...(typeof available === 'boolean' ? { available } : {}),
+    const id = req.params.id as string;
+    const {
+      available,
+      average_consultation_time,
+      specialization,
+      qualification,
+      name,
+      phone,
+      department_name,
+    } = req.body;
+
+    let updated: Doctor | null = null;
+    try {
+      updated = await store.updateDoctor(id, {
+        ...(typeof available === 'boolean' ? { available } : {}),
+        ...(average_consultation_time ? { average_consultation_time: parseInt(average_consultation_time, 10) } : {}),
+        ...(specialization ? { specialization: String(specialization).trim() } : {}),
+        ...(qualification ? { qualification: String(qualification).trim() } : {}),
+      });
+      if (updated?.user_id && (name || phone !== undefined)) {
+        await store.updateUserProfile(updated.user_id, {
+          ...(name ? { name: String(name).trim() } : {}),
+          ...(phone !== undefined ? { phone: String(phone).replace(/\D/g, '').slice(-10) } : {}),
+        });
+        updated = await store.getDoctorById(id);
+      }
+    } catch { /* ignore if Supabase doesn't have this doctor row */ }
+
+    const localTargetId = updated?.user_id || id;
+    const updatedLocal = updateLocalUserRecord(localTargetId, {
+      ...(name ? { name: String(name).trim() } : {}),
+      ...(phone !== undefined ? { phone: String(phone).replace(/\D/g, '').slice(-10) } : {}),
+      ...(specialization ? { specialization: String(specialization).trim() } : {}),
+      ...(qualification ? { qualification: String(qualification).trim() } : {}),
+      ...(department_name ? { department_name: String(department_name).trim() } : {}),
       ...(average_consultation_time ? { average_consultation_time: parseInt(average_consultation_time, 10) } : {}),
-      ...(specialization ? { specialization } : {}),
-      ...(qualification ? { qualification } : {}),
+      ...(typeof available === 'boolean' ? { available } : {}),
     });
 
-    if (!updated) {
+    const result = updated || (updatedLocal ? buildDoctorFromLocalUser(updatedLocal) : null);
+
+    if (!result) {
       res.status(404).json({ success: false, message: 'Doctor not found.' });
       return;
     }
 
-    res.status(200).json({ success: true, data: updated });
+    res.status(200).json({ success: true, data: result });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -22,6 +22,7 @@ export interface LocalUser {
   hospital_name?: string;
   department_name?: string;
   average_consultation_time?: number;
+  available?: boolean;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -79,6 +80,16 @@ const AUTHORIZED_SEEDS = [
     specialization: 'General Physician',
     qualification: 'MBBS',
   },
+  {
+    id: 'real-user-mounika',
+    name: 'Mounikaa',
+    email: 'mounika111@gmail.com',
+    phone: '',
+    role: 'DOCTOR',
+    password: 'Mounika111@',
+    specialization: 'General Physician',
+    qualification: 'MBBS',
+  },
 ];
 
 (async () => {
@@ -119,6 +130,25 @@ const signToken = (user: Pick<LocalUser, 'id' | 'role' | 'name' | 'email' | 'pho
     { expiresIn: '7d' }
   );
 
+export function buildDoctorFromLocalUser(u: LocalUser) {
+  return {
+    id: u.id,
+    user_id: u.id,
+    hospital_id: 'hosp-01',
+    department_id: 'dept-01',
+    specialization: u.specialization || 'General Physician',
+    qualification: u.qualification || 'MBBS',
+    average_consultation_time: u.average_consultation_time || 10,
+    available: u.available !== undefined ? u.available : true,
+    created_at: u.created_at,
+    user_name: u.name,
+    user_email: u.email,
+    user_phone: u.phone,
+    department_name: u.department_name || 'General Medicine',
+    hospital_name: u.hospital_name || 'City Care Hospital',
+  };
+}
+
 const safeUser = (u: LocalUser) => ({
   id: u.id,
   name: u.name,
@@ -126,10 +156,15 @@ const safeUser = (u: LocalUser) => ({
   phone: u.phone,
   role: u.role,
   created_at: u.created_at,
+  ...(u.role === 'DOCTOR' ? { doctor: buildDoctorFromLocalUser(u) } : {}),
 });
 
 export function getRegisteredLocalUsers(): LocalUser[] {
   return Array.from(localUsers.values());
+}
+
+export function findLocalUserById(id: string): LocalUser | null {
+  return localUsers.get(id) || null;
 }
 
 export function upsertLocalUserRecord(user: LocalUser): void {
@@ -567,7 +602,30 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
       res.status(401).json({ success: false, message: 'Not authenticated.' });
       return;
     }
-    res.status(200).json({ success: true, user: req.user });
+
+    const localMatch = findLocalUserById(req.user.id);
+    let userPayload: any = {
+      ...req.user,
+      ...(localMatch ? { name: localMatch.name, email: localMatch.email, phone: localMatch.phone } : {}),
+    };
+
+    if (userPayload.role === 'DOCTOR') {
+      try {
+        const { store } = await import('../db/store.js');
+        const supaDoc = await store.getDoctorById(req.user.id);
+        if (supaDoc) {
+          userPayload.doctor = supaDoc;
+        } else if (localMatch) {
+          userPayload.doctor = buildDoctorFromLocalUser(localMatch);
+        }
+      } catch {
+        if (localMatch) {
+          userPayload.doctor = buildDoctorFromLocalUser(localMatch);
+        }
+      }
+    }
+
+    res.status(200).json({ success: true, user: userPayload });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
