@@ -642,27 +642,72 @@ export function enrichDoctorInfo(doc: Doctor): Doctor {
   };
 }
 
+function getBrowserRegisteredDoctors(): Doctor[] {
+  try {
+    const raw = localStorage.getItem('sq_accounts_v1');
+    if (!raw) return [];
+    const accounts = JSON.parse(raw) as any[];
+    return accounts
+      .filter((a) => a?.role === 'DOCTOR')
+      .map((a) =>
+        enrichDoctorInfo(
+          a.doctor || {
+            id: a.id,
+            user_id: a.id,
+            hospital_id: SINGLE_HOSPITAL.id,
+            department_id: 'dept-01',
+            specialization: a.extraData?.specialization || 'General Physician',
+            qualification: a.extraData?.qualification || 'MBBS',
+            average_consultation_time: Number(a.extraData?.average_consultation_time) || 10,
+            available: true,
+            created_at: a.created_at || new Date().toISOString(),
+            user_name: a.name,
+            user_email: a.email,
+            user_phone: a.phone,
+            department_name: a.extraData?.department_name || 'General Medicine',
+            hospital_name: SINGLE_HOSPITAL.name,
+          }
+        )
+      );
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Merge live API doctors with single-hospital mock catalog so the tab always displays 20+ specialists.
+ * Merge live API doctors + locally registered doctors + single-hospital mock catalog
+ * so newly registered doctors and 20+ specialists always appear.
  */
 export function mergeDoctorsWithMock(apiDoctors: Doctor[]): Doctor[] {
-  if (!apiDoctors || apiDoctors.length === 0) {
+  const browserDoctors = getBrowserRegisteredDoctors();
+  const baseList = [...(apiDoctors || []).map(enrichDoctorInfo)];
+
+  for (const bd of browserDoctors) {
+    const exists = baseList.some(
+      (d) =>
+        d.id === bd.id ||
+        d.user_id === bd.user_id ||
+        d.user_name?.toLowerCase().trim() === bd.user_name?.toLowerCase().trim()
+    );
+    if (!exists) baseList.push(bd);
+  }
+
+  if (baseList.length === 0) {
     return MOCK_DOCTORS;
   }
 
-  const enrichedApi = apiDoctors.map(enrichDoctorInfo);
-  if (enrichedApi.length >= 20) {
-    return enrichedApi;
+  if (baseList.length >= 20) {
+    return baseList;
   }
 
   const existingNames = new Set(
-    enrichedApi.map((d) => d.user_name?.toLowerCase().trim()).filter(Boolean)
+    baseList.map((d) => d.user_name?.toLowerCase().trim()).filter(Boolean)
   );
   const additionalMocks = MOCK_DOCTORS.filter(
     (m) => !existingNames.has(m.user_name?.toLowerCase().trim())
   );
 
-  return [...enrichedApi, ...additionalMocks];
+  return [...baseList, ...additionalMocks];
 }
 
 export function mergeDepartmentsWithMock(apiDepartments: Department[]): Department[] {

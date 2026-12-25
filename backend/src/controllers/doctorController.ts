@@ -6,6 +6,7 @@ import { Doctor, Department, User } from '../types/index.js';
 import {
   buildDoctorFromLocalUser,
   findLocalUserById,
+  getRegisteredLocalUsers,
   updateLocalUserRecord,
   upsertLocalUserRecord,
 } from './authController.js';
@@ -46,12 +47,39 @@ export const createDepartment = async (req: Request, res: Response): Promise<voi
 export const getDoctors = async (req: Request, res: Response): Promise<void> => {
   try {
     const { departmentId, hospitalId, search } = req.query;
-    let doctors = await store.getAllDoctors(departmentId as string | undefined, hospitalId as string | undefined);
+    const supaDoctors = await store
+      .getAllDoctors(departmentId as string | undefined, hospitalId as string | undefined)
+      .catch(() => [] as Doctor[]);
+
+    const docMap = new Map<string, Doctor>();
+    for (const d of supaDoctors) {
+      docMap.set(d.id, d);
+    }
+
+    const localDoctors = getRegisteredLocalUsers()
+      .filter((u) => u.role === 'DOCTOR')
+      .map(buildDoctorFromLocalUser);
+
+    for (const ld of localDoctors) {
+      const exists = Array.from(docMap.values()).some(
+        (d) =>
+          d.user_id === ld.user_id ||
+          d.id === ld.id ||
+          d.user_name?.toLowerCase().trim() === ld.user_name?.toLowerCase().trim()
+      );
+      if (!exists) {
+        if (departmentId && ld.department_id !== departmentId) continue;
+        docMap.set(ld.id, ld);
+      }
+    }
+
+    let doctors = Array.from(docMap.values());
 
     if (search && typeof search === 'string' && search.trim() !== '') {
       const q = search.toLowerCase().trim();
-      doctors = doctors.filter(d => 
-        (d.user_name && d.user_name.toLowerCase().includes(q)) ||
+      const qNoPrefix = q.replace(/^dr\.?\s*/, '');
+      doctors = doctors.filter((d) =>
+        (d.user_name && (d.user_name.toLowerCase().includes(q) || (qNoPrefix && d.user_name.toLowerCase().includes(qNoPrefix)))) ||
         (d.specialization && d.specialization.toLowerCase().includes(q)) ||
         (d.department_name && d.department_name.toLowerCase().includes(q)) ||
         (d.hospital_name && d.hospital_name.toLowerCase().includes(q))

@@ -54,10 +54,12 @@ export const BookTokenPage: React.FC = () => {
       doc.department_name?.toLowerCase() ===
         departments.find((d) => d.id === selectedDept)?.name?.toLowerCase();
     const q = search.toLowerCase().trim();
+    const qNoDr = q.replace(/^dr\.?\s*/, '');
     return (
       matchesDept &&
       (!q ||
         doc.user_name?.toLowerCase().includes(q) ||
+        (qNoDr && doc.user_name?.toLowerCase().includes(qNoDr)) ||
         doc.specialization?.toLowerCase().includes(q) ||
         doc.department_name?.toLowerCase().includes(q) ||
         doc.qualification?.toLowerCase().includes(q))
