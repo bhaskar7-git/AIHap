@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles,
@@ -10,22 +10,29 @@ import {
   Activity,
   Plus,
   ArrowRight,
-  ShieldCheck,
   RefreshCw,
-  Bell,
-  Zap
+  Zap,
+  Ticket
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.js';
 import { useSocket } from '../../context/SocketContext.js';
-import { appointmentApi, queueApi } from '../../services/api.js';
-import { Appointment, Token, QueueState } from '../../types/index.js';
+import { appointmentApi, queueApi, doctorApi } from '../../services/api.js';
+import { Appointment, QueueState } from '../../types/index.js';
 import { TokenCard } from '../../components/queue/TokenCard.js';
 import { QueueProgressBar } from '../../components/queue/QueueProgressBar.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
+import { StatusBadge } from '../../components/common/StatusBadge.js';
+import {
+  MOCK_DOCTORS,
+  buildDoctorQueueState,
+  cancelLocalAppointment,
+  mergeAppointmentsWithLocal,
+  mergeDoctorsWithMock,
+} from '../../constants/mockHospitalData.js';
 
 export const PatientDashboard: React.FC = () => {
   const { user } = useAuth();
-  const { subscribeToDoctorQueue, unsubscribeFromDoctorQueue, lastEventTimestamp } = useSocket();
+  const { subscribeToDoctorQueue, lastEventTimestamp } = useSocket();
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [activeAppointment, setActiveAppointment] = useState<Appointment | null>(null);
@@ -33,28 +40,41 @@ export const PatientDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     try {
-      const res = await appointmentApi.getAll();
-      if (res.data.success) {
-        const appts = res.data.data;
-        setAppointments(appts);
+      const [apptRes, docRes] = await Promise.all([
+        appointmentApi.getAll().catch(() => null),
+        doctorApi.getAll().catch(() => null),
+      ]);
 
-        // Find today's active or waiting appointment
-        const active = appts.find(
-          (a) => a.status === 'WAITING' || a.status === 'CALLED' || a.status === 'IN_CONSULTATION' || a.status === 'BOOKED'
+      const apiAppts = apptRes?.data?.success ? apptRes.data.data : [];
+      const appts = mergeAppointmentsWithLocal(apiAppts, user?.id);
+      setAppointments(appts);
+
+      const allDocs = mergeDoctorsWithMock(docRes?.data?.success ? docRes.data.data : []);
+
+      // Prioritize active waiting/called/in-consultation appointments
+      const active =
+        appts.find(
+          (a) =>
+            a.status === 'WAITING' ||
+            a.status === 'CALLED' ||
+            a.status === 'IN_CONSULTATION' ||
+            a.status === 'BOOKED'
         ) || (appts.length > 0 ? appts[0] : null);
 
-        setActiveAppointment(active);
+      setActiveAppointment(active);
 
-        // If active appointment exists, fetch live queue for doctor
-        if (active?.doctor_id) {
-          subscribeToDoctorQueue(active.doctor_id);
-          const queueRes = await queueApi.getDoctorQueue(active.doctor_id);
-          if (queueRes.data.success) {
-            setActiveQueue(queueRes.data.data);
-          }
-        }
+      if (active?.doctor_id) {
+        subscribeToDoctorQueue(active.doctor_id);
+        const queueRes = await queueApi.getDoctorQueue(active.doctor_id).catch(() => null);
+        const apiQueue = queueRes?.data?.success ? queueRes.data.data : null;
+        const docObj =
+          allDocs.find((d) => d.id === active.doctor_id) ||
+          MOCK_DOCTORS[0];
+        setActiveQueue(buildDoctorQueueState(docObj, apiQueue, user?.id));
+      } else {
+        setActiveQueue(null);
       }
     } catch (err) {
       console.error('Error loading patient dashboard:', err);
@@ -62,38 +82,30 @@ export const PatientDashboard: React.FC = () => {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [subscribeToDoctorQueue, user?.id]);
 
   useEffect(() => {
     fetchDashboardData();
-  }, []);
+  }, [fetchDashboardData]);
 
   // When a socket event arrives, refresh queue state
   useEffect(() => {
-    if (activeAppointment?.doctor_id) {
-      queueApi.getDoctorQueue(activeAppointment.doctor_id).then((res) => {
-        if (res.data.success) {
-          setActiveQueue(res.data.data);
-        }
-      });
-      // Also refresh appointment details in case token status changed (e.g. CALLED, COMPLETED)
-      appointmentApi.getAll().then((res) => {
-        if (res.data.success) {
-          setAppointments(res.data.data);
-          const updatedActive = res.data.data.find((a) => a.id === activeAppointment.id);
-          if (updatedActive) {
-            setActiveAppointment(updatedActive);
-          }
-        }
-      });
+    if (activeAppointment?.doctor_id && lastEventTimestamp) {
+      fetchDashboardData();
     }
-  }, [lastEventTimestamp]);
+  }, [lastEventTimestamp, activeAppointment?.doctor_id, fetchDashboardData]);
 
-  const handleCancelAppointment = async () => {
-    if (!activeAppointment) return;
+  const handleCancelAppointment = async (targetId?: string) => {
+    const idToCancel = targetId || activeAppointment?.id;
+    if (!idToCancel) return;
     if (window.confirm('Are you sure you want to cancel this appointment and token?')) {
+      if (idToCancel.startsWith('local-appt-')) {
+        cancelLocalAppointment(idToCancel);
+        fetchDashboardData();
+        return;
+      }
       try {
-        await appointmentApi.cancel(activeAppointment.id);
+        await appointmentApi.cancel(idToCancel);
         fetchDashboardData();
       } catch (err) {
         console.error('Cancel appointment error:', err);
@@ -110,17 +122,27 @@ export const PatientDashboard: React.FC = () => {
   }
 
   // Calculate dynamic stats for active token
-  let currentTokenNumber = activeQueue?.currentToken?.token_number || 'A-21';
+  const currentTokenNumber = activeQueue?.currentToken?.token_number || 'Q-101';
   let patientsAhead = 0;
 
   if (activeQueue && activeAppointment?.token) {
     const myTokenId = activeAppointment.token.id;
     const waitingTokens = activeQueue.tokens.filter((t) => t.status === 'WAITING');
-    const idx = waitingTokens.findIndex((t) => t.id === myTokenId);
+    const idx = waitingTokens.findIndex(
+      (t) => t.id === myTokenId || t.token_number === activeAppointment.token?.token_number
+    );
     if (idx !== -1) {
       patientsAhead = idx + (activeQueue.currentToken ? 1 : 0);
     }
   }
+
+  const activeBookings = appointments.filter(
+    (a) =>
+      a.status === 'WAITING' ||
+      a.status === 'BOOKED' ||
+      a.status === 'CALLED' ||
+      a.status === 'IN_CONSULTATION'
+  );
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -169,102 +191,165 @@ export const PatientDashboard: React.FC = () => {
 
       {/* Main Content Area */}
       {activeAppointment && activeAppointment.token ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          {/* Left Column: Big Token Card */}
-          <div className="lg:col-span-8 space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-brand-500 animate-ping"></span>
-                Active Digital Token & Live Status
-              </h2>
-              <span className="text-xs text-slate-500 font-semibold flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" /> Real-Time Sync Active
-              </span>
-            </div>
-
-            <TokenCard
-              token={activeAppointment.token}
-              appointment={activeAppointment}
-              currentTokenNumber={currentTokenNumber}
-              patientsAhead={patientsAhead}
-              onCancel={handleCancelAppointment}
-            />
-
-            {/* Queue Progress Bar */}
-            <QueueProgressBar
-              currentStep={(activeQueue?.completedCount || 0) + (activeQueue?.currentToken ? 1 : 0)}
-              totalTokens={activeQueue?.totalToday || 10}
-              yourTokenNumber={activeAppointment.token.token_number}
-              currentTokenNumber={currentTokenNumber}
-            />
-          </div>
-
-          {/* Right Column: Quick Info & Actions */}
-          <div className="lg:col-span-4 space-y-6">
-            {/* Doctor & Room Card */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-              <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-                <Stethoscope className="w-4 h-4 text-brand-600" />
-                Doctor On Duty
-              </h3>
-
-              <div className="p-4 bg-slate-50 rounded-2xl space-y-2 text-xs">
-                <p className="font-bold text-sm text-slate-800">{activeAppointment.doctor_name || 'Dr. Ravi Kumar'}</p>
-                <p className="text-slate-500">{activeAppointment.specialization || 'General Physician'}</p>
-                <div className="pt-2 border-t border-slate-200 flex justify-between text-slate-600">
-                  <span>Room:</span>
-                  <strong className="text-brand-700">{activeAppointment.token.room_number || 'Room 204'}</strong>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Avg Consult:</span>
-                  <strong>{activeQueue?.averageWaitTime || 5} min</strong>
-                </div>
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            {/* Left Column: Big Token Card */}
+            <div className="lg:col-span-8 space-y-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-brand-500 animate-ping"></span>
+                  Active Digital Token &amp; Live Status
+                </h2>
+                <span className="text-xs text-slate-500 font-semibold flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" /> Real-Time Sync Active
+                </span>
               </div>
 
-              <Link
-                to={`/patient/queue?doctor=${activeAppointment.doctor_id}`}
-                className="w-full py-2.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Layers className="w-4 h-4" /> View Full Doctor Queue
-              </Link>
+              <TokenCard
+                token={activeAppointment.token}
+                appointment={activeAppointment}
+                currentTokenNumber={currentTokenNumber}
+                patientsAhead={patientsAhead}
+                onCancel={() => handleCancelAppointment(activeAppointment.id)}
+              />
+
+              {/* Queue Progress Bar */}
+              <QueueProgressBar
+                currentStep={(activeQueue?.completedCount || 0) + (activeQueue?.currentToken ? 1 : 0)}
+                totalTokens={activeQueue?.totalToday || 10}
+                yourTokenNumber={activeAppointment.token.token_number}
+                currentTokenNumber={currentTokenNumber}
+              />
             </div>
 
-            {/* Quick Health Actions */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
-              <h3 className="font-bold text-sm text-slate-900">Quick Shortcuts</h3>
-              <div className="space-y-2">
-                <Link
-                  to="/patient/hospitals"
-                  className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-cyan-600" /> Hospital Directory
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </Link>
+            {/* Right Column: Quick Info & Actions */}
+            <div className="lg:col-span-4 space-y-6">
+              {/* Doctor & Room Card */}
+              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                  <Stethoscope className="w-4 h-4 text-brand-600" />
+                  Doctor On Duty
+                </h3>
+
+                <div className="p-4 bg-slate-50 rounded-2xl space-y-2 text-xs">
+                  <p className="font-bold text-sm text-slate-800">{activeAppointment.doctor_name || 'Dr. Ravi Kumar'}</p>
+                  <p className="text-slate-500">{activeAppointment.specialization || 'General Physician'}</p>
+                  <div className="pt-2 border-t border-slate-200 flex justify-between text-slate-600">
+                    <span>Room:</span>
+                    <strong className="text-brand-700">{activeAppointment.token.room_number || activeQueue?.doctor?.room_number || 'Room 204'}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Avg Consult:</span>
+                    <strong>{activeQueue?.averageWaitTime || 10} min</strong>
+                  </div>
+                </div>
 
                 <Link
-                  to="/patient/appointments"
-                  className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                  to={`/patient/queue?doctor=${activeAppointment.doctor_id}`}
+                  className="w-full py-2.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <span className="flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-brand-600" /> Appointment History
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                  <Layers className="w-4 h-4" /> View Full Doctor Queue
                 </Link>
+              </div>
 
-                <Link
-                  to="/qr-register"
-                  className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-emerald-600" /> Hospital Lobby QR
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </Link>
+              {/* Quick Health Actions */}
+              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+                <h3 className="font-bold text-sm text-slate-900">Quick Shortcuts</h3>
+                <div className="space-y-2">
+                  <Link
+                    to="/patient/hospitals"
+                    className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-cyan-600" /> Hospital Info
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+
+                  <Link
+                    to="/patient/appointments"
+                    className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-brand-600" /> Appointment History
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+
+                  <Link
+                    to="/qr-register"
+                    className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-emerald-600" /> Hospital Lobby QR
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* All Booked Token Bookings List */}
+          {activeBookings.length > 0 && (
+            <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-brand-600" />
+                  Your Token Bookings ({activeBookings.length})
+                </h3>
+                <Link to="/patient/appointments" className="text-xs font-bold text-brand-600 hover:underline">
+                  View Full History &rarr;
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {activeBookings.map((appt) => (
+                  <div
+                    key={appt.id}
+                    className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3 flex flex-col justify-between"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-brand-600 text-white font-mono font-black text-sm flex items-center justify-center flex-shrink-0">
+                          {appt.token?.token_number || '—'}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-slate-900 truncate">{appt.doctor_name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {appt.department_name || appt.specialization}
+                          </p>
+                        </div>
+                      </div>
+                      <StatusBadge status={appt.status} size="sm" />
+                    </div>
+
+                    <div className="text-xs text-slate-600 flex items-center justify-between pt-2 border-t border-slate-200/80">
+                      <span>{appt.appointment_date} • {appt.appointment_time}</span>
+                      <span className="font-semibold text-brand-700">
+                        {appt.token?.room_number || 'Room 204'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/patient/queue?doctor=${appt.doctor_id}`}
+                        className="flex-1 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-xs text-center transition-colors"
+                      >
+                        Track Queue
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelAppointment(appt.id)}
+                        className="px-3 py-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold rounded-xl text-xs transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* Empty State: No active token */

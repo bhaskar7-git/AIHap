@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
   LogOut,
@@ -22,6 +22,20 @@ export const Navbar: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const navTabClass = ({ isActive }: { isActive: boolean }) =>
+    `px-3 py-2 text-sm rounded-xl transition-all flex items-center gap-1.5 ${
+      isActive
+        ? 'bg-brand-50 text-brand-700 font-bold border border-brand-200 shadow-xs'
+        : 'font-medium text-slate-600 hover:text-brand-600 hover:bg-slate-50 border border-transparent'
+    }`;
+
+  const mobileTabClass = ({ isActive }: { isActive: boolean }) =>
+    `block px-3 py-2 text-sm rounded-xl transition-colors ${
+      isActive
+        ? 'bg-brand-50 text-brand-700 font-bold border border-brand-200'
+        : 'font-medium text-slate-700 hover:bg-slate-50'
+    }`;
 
   const handleLogout = () => {
     logout();
@@ -49,128 +63,86 @@ export const Navbar: React.FC = () => {
             </Link>
 
             {/* Desktop Navigation Links based on Role */}
-            <nav className="hidden md:flex ml-10 space-x-1 lg:space-x-4">
+            <nav className="hidden md:flex ml-8 items-center space-x-1 lg:space-x-2">
               {isAuthenticated && user?.role === 'PATIENT' && (
                 <>
-                  <Link
-                    to="/patient/dashboard"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  <NavLink to="/patient/dashboard" className={navTabClass}>
                     Dashboard
-                  </Link>
-                  <Link
-                    to="/patient/book-token"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5"
-                  >
+                  </NavLink>
+                  <NavLink to="/patient/book-token" className={navTabClass}>
                     <Sparkles className="w-4 h-4 text-brand-500" />
                     Book Token
-                  </Link>
-                  {/* Aria AI Chatbot — highlighted */}
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/patient/book-appointment"
-                    className="px-3 py-2 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 to-cyan-500 hover:from-brand-700 hover:to-cyan-600 rounded-lg transition-all shadow-sm hover:shadow-md flex items-center gap-1.5"
+                    className={({ isActive }) =>
+                      `px-3 py-2 text-sm font-semibold text-white bg-gradient-to-r from-brand-600 to-cyan-500 hover:from-brand-700 hover:to-cyan-600 rounded-xl transition-all shadow-sm hover:shadow-md flex items-center gap-1.5 ${
+                        isActive ? 'ring-2 ring-brand-300 ring-offset-1 shadow-md' : ''
+                      }`
+                    }
                   >
                     <Bot className="w-4 h-4" />
                     Aria AI
-                  </Link>
-                  <Link
-                    to="/patient/queue"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5"
-                  >
+                  </NavLink>
+                  <NavLink to="/patient/queue" className={navTabClass}>
                     <Layers className="w-4 h-4 text-cyan-500" />
                     Live Queue
-                  </Link>
-                  <Link
-                    to="/patient/doctors"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  </NavLink>
+                  <NavLink to="/patient/doctors" className={navTabClass}>
                     Doctors
-                  </Link>
-                  <Link
-                    to="/patient/appointments"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  </NavLink>
+                  <NavLink to="/patient/appointments" className={navTabClass}>
                     My History
-                  </Link>
+                  </NavLink>
                 </>
               )}
 
               {isAuthenticated && user?.role === 'DOCTOR' && (
                 <>
-                  <Link
-                    to="/doctor/dashboard"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  <NavLink to="/doctor/dashboard" className={navTabClass}>
                     Doctor Console
-                  </Link>
-                  <Link
-                    to="/doctor/queue"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5"
-                  >
+                  </NavLink>
+                  <NavLink to="/doctor/queue" className={navTabClass}>
                     <Layers className="w-4 h-4 text-brand-500" />
                     Live Room Queue
-                  </Link>
-                  <Link
-                    to="/doctor/profile"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5"
-                  >
+                  </NavLink>
+                  <NavLink to="/doctor/profile" className={navTabClass}>
                     <UserIcon className="w-4 h-4 text-cyan-600" />
                     Doctor Profile
-                  </Link>
+                  </NavLink>
                 </>
               )}
 
               {isAuthenticated && user?.role === 'ADMIN' && (
                 <>
-                  <Link
-                    to="/admin/dashboard"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1"
-                  >
+                  <NavLink to="/admin/dashboard" className={navTabClass}>
                     <ShieldCheck className="w-4 h-4 text-emerald-600" />
                     Command Center
-                  </Link>
-                  <Link
-                    to="/admin/queues"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  </NavLink>
+                  <NavLink to="/admin/queues" className={navTabClass}>
                     Queue Monitor
-                  </Link>
-                  <Link
-                    to="/admin/doctors"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  </NavLink>
+                  <NavLink to="/admin/doctors" className={navTabClass}>
                     Doctors
-                  </Link>
-                  <Link
-                    to="/admin/hospitals"
-                    className="px-3 py-2 text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
-                    Hospitals
-                  </Link>
+                  </NavLink>
+                  <NavLink to="/admin/patients" className={navTabClass}>
+                    Patients
+                  </NavLink>
                 </>
               )}
 
               {!isAuthenticated && (
                 <>
-                  <Link
-                    to="/patient/hospitals"
-                    className="px-3 py-2 text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
-                    Find Hospitals
-                  </Link>
-                  <Link
-                    to="/patient/doctors"
-                    className="px-3 py-2 text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors"
-                  >
+                  <NavLink to="/patient/hospitals" className={navTabClass}>
+                    Hospital
+                  </NavLink>
+                  <NavLink to="/patient/doctors" className={navTabClass}>
                     Doctors
-                  </Link>
-                  <Link
-                    to="/qr-register"
-                    className="px-3 py-2 text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1"
-                  >
+                  </NavLink>
+                  <NavLink to="/qr-register" className={navTabClass}>
                     <QrCode className="w-4 h-4 text-brand-500" />
                     Hospital QR Kiosk
-                  </Link>
+                  </NavLink>
                 </>
               )}
             </nav>
@@ -264,109 +236,115 @@ export const Navbar: React.FC = () => {
 
               {user?.role === 'PATIENT' && (
                 <>
-                  <Link
+                  <NavLink
                     to="/patient/dashboard"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Dashboard
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/patient/book-token"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Book Digital Token
-                  </Link>
-                  {/* Aria AI — highlighted in mobile too */}
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/patient/book-appointment"
                     onClick={() => setMobileMenuOpen(false)}
                     className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-white bg-gradient-to-r from-brand-600 to-cyan-500 rounded-xl shadow-sm"
                   >
                     <Bot className="w-4 h-4" />
                     Aria AI — Multilingual Assistant
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/patient/queue"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Live Queue Tracker
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
+                    to="/patient/doctors"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={mobileTabClass}
+                  >
+                    Doctors
+                  </NavLink>
+                  <NavLink
                     to="/patient/appointments"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
-                    Appointment History
-                  </Link>
-                  <Link
+                    My History
+                  </NavLink>
+                  <NavLink
                     to="/patient/profile"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Profile
-                  </Link>
+                  </NavLink>
                 </>
               )}
 
               {user?.role === 'DOCTOR' && (
                 <>
-                  <Link
+                  <NavLink
                     to="/doctor/dashboard"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Doctor Console
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/doctor/queue"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Live Room Queue
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/doctor/profile"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Doctor Profile
-                  </Link>
+                  </NavLink>
                 </>
               )}
 
               {user?.role === 'ADMIN' && (
                 <>
-                  <Link
+                  <NavLink
                     to="/admin/dashboard"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Admin Dashboard
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/admin/queues"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Queue Monitor
-                  </Link>
-                  <Link
+                  </NavLink>
+                  <NavLink
                     to="/admin/doctors"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
                     Manage Doctors
-                  </Link>
-                  <Link
-                    to="/admin/hospitals"
+                  </NavLink>
+                  <NavLink
+                    to="/admin/patients"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="block px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
+                    className={mobileTabClass}
                   >
-                    Manage Hospitals
-                  </Link>
+                    Manage Patients
+                  </NavLink>
                 </>
               )}
 

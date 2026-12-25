@@ -7,35 +7,31 @@ import { Appointment } from '../../types/index.js';
 import { StatusBadge } from '../../components/common/StatusBadge.js';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner.js';
 import { getScannableBaseUrl } from '../../utils/qrHelper.js';
-import { cancelLocalAppointment, getLocalAppointments } from '../../constants/mockHospitalData.js';
+import { useAuth } from '../../context/AuthContext.js';
+import { cancelLocalAppointment, mergeAppointmentsWithLocal } from '../../constants/mockHospitalData.js';
 
 export const AppointmentsPage: React.FC = () => {
+  const { user } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [filter, setFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
 
   const fetchAppointments = async () => {
-    const localAppts = getLocalAppointments();
     try {
-      const res = await appointmentApi.getAll();
-      if (res.data.success) {
-        const apiAppts = res.data.data || [];
-        const apiIds = new Set(apiAppts.map((a) => a.id));
-        const merged = [...localAppts.filter((a) => !apiIds.has(a.id)), ...apiAppts];
-        setAppointments(merged);
-        return;
-      }
+      const res = await appointmentApi.getAll().catch(() => null);
+      const apiAppts = res?.data?.success ? res.data.data || [] : [];
+      setAppointments(mergeAppointmentsWithLocal(apiAppts, user?.id));
     } catch (err) {
       console.error('Error fetching appointments:', err);
+      setAppointments(mergeAppointmentsWithLocal([], user?.id));
     } finally {
       setLoading(false);
     }
-    setAppointments(localAppts);
   };
 
   useEffect(() => {
     fetchAppointments();
-  }, []);
+  }, [user?.id]);
 
   const handleCancel = async (id: string) => {
     if (window.confirm('Are you sure you want to cancel this appointment?')) {
